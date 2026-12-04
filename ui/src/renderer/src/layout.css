@@ -121,3 +121,22 @@
 .layouts-none { margin: 4px 8px; font-size: 12px; }
 .layouts-save { display: flex; gap: 6px; padding: 2px; }
 .layouts-save input { flex: 1; min-width: 0; }
+
+.pane-keyboard {
+  margin-left: auto;
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 18px;
+  line-height: 1;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pane-keyboard.on { color: var(--accent); }
+.pane-keyboard + .pane-close { margin-left: 0; }
+@media (pointer: coarse) {
+  .pane-close { min-width: 40px; min-height: 40px; font-size: 16px; }
+}

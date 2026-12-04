@@ -141,3 +141,10 @@
 .ctx-swatch.selected { border-color: var(--fg); }
 .ctx-swatch.none.selected { border: 2px solid var(--fg); }
 .ctx-swatch:hover, .ctx-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Narrow screens (phones): the rail stays in the layout as a spacer; the
+   sidebar itself floats over it, and expanding opens a drawer over the panes. */
+.sidebar-spacer { flex: none; }
+.sidebar.narrow { position: fixed; top: 0; bottom: 0; left: 0; z-index: 40; height: var(--app-height, 100%); }
+.sidebar.drawer { z-index: 60; box-shadow: 4px 0 24px rgba(0, 0, 0, 0.35); }
+.sidebar-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.4); }

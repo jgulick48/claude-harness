@@ -23,7 +23,23 @@ function logout(): void {
   f.submit()
 }
 
+// Keep the app as tall as what is actually visible, so an on-screen keyboard
+// pushes the compose bar up instead of covering it.
+function trackVisualViewport(): void {
+  const vv = window.visualViewport
+  if (!vv) return
+  const apply = (): void => {
+    document.documentElement.style.setProperty('--app-height', `${Math.round(vv.height)}px`)
+    // iOS scrolls the layout viewport when the keyboard opens; keep the app in view.
+    if (window.scrollY !== 0) window.scrollTo(0, 0)
+  }
+  vv.addEventListener('resize', apply)
+  vv.addEventListener('scroll', apply)
+  apply()
+}
+
 async function boot(): Promise<void> {
+  trackVisualViewport()
   let me: WebMe | null
   try {
     me = await fetchMe()
