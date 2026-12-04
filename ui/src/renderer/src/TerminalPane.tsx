@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { focusGeneration } from './focusClaims'
 import { osc52Text } from './osc52'
 import { clipboardAction, isFindKey } from './terminalKeys'
@@ -13,6 +13,9 @@ import { useTerminalAppearance } from './appearance'
 import { layoutCommand } from './shortcuts'
 import { StatusBadge } from './StatusBadge'
 import { paneUsageText, paneUsageTooltip } from './usage'
+import { ComposeBar, useCoarsePointer } from './ComposeBar'
+import { COMPOSE_BAR_KEY, loadFlag, saveFlag } from './prefs'
+import { VelocityTracker, lockDirection, momentumStep, wheelDeltaForDrag, type Lock } from './touchScroll'
 import { autoReattachAction, closedMessage, sessionLabel, type Session } from './sessions'
 
 function cssVar(name: string, fallback: string): string {
@@ -61,6 +64,12 @@ export function TerminalPane({ paneId, focused, host, sessionId, session, hostNa
   const [search, setSearch] = useState<SearchAddon | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const [findTick, setFindTick] = useState(0)
+
+  // Mobile compose bar: only with a touch screen, only on the active pane, and hideable.
+  const coarse = useCoarsePointer()
+  const [composeOn, setComposeOn] = useState(() => loadFlag(COMPOSE_BAR_KEY, true))
+  const showCompose = coarse && composeOn && focused
+  const getTerm = useCallback(() => termRef.current, [])
 
   // Reattach on its own once the host is back after "connection lost".
   const autoCount = useRef(0)
@@ -196,6 +205,102 @@ export function TerminalPane({ paneId, focused, host, sessionId, session, hostNa
     }
     box.addEventListener('contextmenu', onContextMenu)
 
+    // Touch scrolling: a one-finger vertical drag becomes synthetic wheel events
+    // on xterm's screen element, so xterm does the right thing in every mode
+    // (scroll the buffer, report the wheel to a mouse-tracking app, or send
+    // arrow keys in the alternate screen). Momentum continues after release.
+    const wheelTarget = (): Element | null => box.querySelector('.xterm-screen')
+    const sendWheel = (dy: number, x: number, y: number): void => {
+      const el = wheelTarget()
+      if (!el || dy === 0) return
+      const delta = wheelDeltaForDrag(dy)
+      // xterm turns wheelDeltaY/120 into roughly 3 lines, i.e. 40 px of finger
+      // travel per line; scale so a line of finger travel moves one line.
+      const cellH = el.getBoundingClientRect().height / Math.max(1, term.rows)
+      const legacy = (-delta * 40) / Math.max(8, cellH)
+      // Chromium derives the legacy wheelDeltaY of a constructed event with the
+      // wrong sign for xterm's scrollable (real wheels report it as -deltaY), so
+      // pass it explicitly. TS's WheelEventInit does not list it.
+      const init: WheelEventInit & { wheelDeltaY: number } = {
+        deltaY: delta,
+        deltaMode: 0,
+        wheelDeltaY: legacy,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true
+      }
+      el.dispatchEvent(new WheelEvent('wheel', init))
+    }
+    let touchId: number | null = null
+    let startX = 0
+    let startY = 0
+    let lastY = 0
+    let lastX = 0
+    let lock: Lock = 'pending'
+    const velocity = new VelocityTracker()
+    let raf: number | null = null
+    const stopMomentum = (): void => {
+      if (raf !== null) cancelAnimationFrame(raf)
+      raf = null
+    }
+    const onTouchStart = (e: TouchEvent): void => {
+      stopMomentum()
+      if (e.touches.length !== 1) {
+        touchId = null
+        return
+      }
+      const t = e.touches[0]
+      touchId = t.identifier
+      startX = lastX = t.clientX
+      startY = lastY = t.clientY
+      lock = 'pending'
+      velocity.reset()
+      velocity.add(e.timeStamp, t.clientY)
+    }
+    const onTouchMove = (e: TouchEvent): void => {
+      if (touchId === null) return
+      if (e.touches.length !== 1) {
+        touchId = null // a second finger: leave pinch/zoom to the browser
+        return
+      }
+      const t = e.touches[0]
+      if (t.identifier !== touchId) return
+      if (lock === 'pending') {
+        lock = lockDirection(t.clientX - startX, t.clientY - startY)
+        if (lock === 'pending') return
+        // Count from the lock point so the drag does not jump by the threshold.
+        lastY = startY
+      }
+      if (lock !== 'vertical') return
+      e.preventDefault()
+      const dy = t.clientY - lastY
+      lastX = t.clientX
+      lastY = t.clientY
+      velocity.add(e.timeStamp, t.clientY)
+      sendWheel(dy, t.clientX, t.clientY)
+    }
+    const onTouchEnd = (e: TouchEvent): void => {
+      const was = touchId
+      touchId = null
+      if (was === null || lock !== 'vertical') return
+      let v = velocity.velocity(e.timeStamp)
+      if (Math.abs(v) < 0.05) return
+      let prev = performance.now()
+      const frame = (now: number): void => {
+        const step = momentumStep(v, now - prev)
+        prev = now
+        v = step.v
+        sendWheel(step.delta, lastX, lastY)
+        raf = step.done || disposed ? null : requestAnimationFrame(frame)
+      }
+      raf = requestAnimationFrame(frame)
+    }
+    box.addEventListener('touchstart', onTouchStart, { passive: true })
+    box.addEventListener('touchmove', onTouchMove, { passive: false })
+    box.addEventListener('touchend', onTouchEnd, { passive: true })
+    box.addEventListener('touchcancel', onTouchEnd, { passive: true })
+
     const doFit = (): void => {
       try {
         fit.fit()
@@ -288,6 +393,11 @@ export function TerminalPane({ paneId, focused, host, sessionId, session, hostNa
     return () => {
       disposed = true
       box.removeEventListener('contextmenu', onContextMenu)
+      stopMomentum()
+      box.removeEventListener('touchstart', onTouchStart)
+      box.removeEventListener('touchmove', onTouchMove)
+      box.removeEventListener('touchend', onTouchEnd)
+      box.removeEventListener('touchcancel', onTouchEnd)
       for (const t of ['mousemove', 'mousedown', 'mouseup'] as const) box.removeEventListener(t, guardMouse, true)
       if (debounce) clearTimeout(debounce)
       ro.disconnect()
@@ -315,8 +425,14 @@ export function TerminalPane({ paneId, focused, host, sessionId, session, hostNa
 
   // Keyboard focus follows the focused pane (also after a layout shortcut).
   useEffect(() => {
-    if (focused) termRef.current?.focus()
-  }, [focused])
+    if (focused && !showCompose) termRef.current?.focus()
+  }, [focused, showCompose])
+
+  // The bar takes space from the terminal; refit right away rather than waiting
+  // for the observer's debounce (it also fires, so this is only quicker).
+  useEffect(() => {
+    refitRef.current?.()
+  }, [showCompose])
 
   return (
     <div className="term-pane" data-testid="terminal-pane">
@@ -339,6 +455,21 @@ export function TerminalPane({ paneId, focused, host, sessionId, session, hostNa
             </span>
           )}
           <span className="term-host">{hostName}</span>
+          {coarse && (
+            <button
+              className={`pane-keyboard${composeOn ? ' on' : ''}`}
+              aria-label={composeOn ? 'Hide compose bar' : 'Show compose bar'}
+              aria-pressed={composeOn}
+              title={composeOn ? 'Hide compose bar' : 'Show compose bar'}
+              data-testid="compose-toggle"
+              onClick={() => {
+                setComposeOn(!composeOn)
+                saveFlag(COMPOSE_BAR_KEY, !composeOn)
+              }}
+            >
+              ⌨
+            </button>
+          )}
           <button
             className="pane-close"
             aria-label="Close pane"
@@ -376,6 +507,7 @@ export function TerminalPane({ paneId, focused, host, sessionId, session, hostNa
           </div>
         )}
       </div>
+      {showCompose && <ComposeBar getTerm={getTerm} />}
     </div>
   )
 }

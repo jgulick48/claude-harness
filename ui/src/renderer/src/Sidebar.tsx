@@ -28,6 +28,7 @@ import {
 } from './prefs'
 import { openAppearance } from './appearance'
 import { visibleRefs } from './layout'
+import { NARROW_QUERY, effectiveRail, isDrawer, toggleSidebar } from './sidebarMode'
 import { bestMatch, highlightParts, matchCandidate } from './sidebarFilter'
 import {
   clampWidth,
@@ -553,7 +554,34 @@ export function Sidebar(): React.JSX.Element {
     p.catch((e: Error) => setActionError(e.message))
   }
 
-  const [rail, setRail] = useState(() => loadFlag(SIDEBAR_RAIL_KEY, false))
+  const [railPref, setRailPref] = useState(() => loadFlag(SIDEBAR_RAIL_KEY, false))
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY)
+    const on = (): void => {
+      setNarrow(mq.matches)
+      if (!mq.matches) setDrawerOpen(false)
+    }
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  const mode = { narrow, pref: railPref, drawerOpen }
+  const rail = effectiveRail(mode)
+  const drawer = isDrawer(mode)
+  // Choosing a session, or Escape, closes the drawer back to the rail.
+  const activeKey = state.active ? `${state.active.host}/${state.active.session}` : ''
+  useEffect(() => {
+    setDrawerOpen(false)
+  }, [activeKey])
+  useEffect(() => {
+    if (!drawer) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setDrawerOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawer])
   const [width, setWidth] = useState(() => clampWidth(loadNumber(SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT)))
   const [filter, setFilter] = useState('')
   const filterRef = useRef<HTMLInputElement>(null)
@@ -600,15 +628,21 @@ export function Sidebar(): React.JSX.Element {
     shownGroups.map((g) => ({ host: g.host.id, folded: isFoldedHost(g.host.id), sessions: g.items.map((i) => i.s.id) }))
   )
   const visible = new Set(visibleRefs(state).map((r) => `${r.host}/${r.session}`))
-  const attachRef = (r: NavRef): void => dispatch({ type: 'attach', ref: r })
+  const attachRef = (r: NavRef): void => {
+    setDrawerOpen(false)
+    dispatch({ type: 'attach', ref: r })
+  }
   const splitRef = (r: NavRef, direction: 'right' | 'down' = 'right'): void =>
     dispatch({ type: 'openInSplit', ref: r, direction })
 
-  const toggleRail = (): void =>
-    setRail((v) => {
-      saveFlag(SIDEBAR_RAIL_KEY, !v)
-      return !v
-    })
+  const toggleRail = (): void => {
+    const r = toggleSidebar(mode)
+    setDrawerOpen(r.drawerOpen)
+    if (r.savePref) {
+      setRailPref(r.pref)
+      saveFlag(SIDEBAR_RAIL_KEY, r.pref)
+    }
+  }
 
   const focusTerminal = (): void => {
     const t = document.querySelector<HTMLElement>('.xterm-helper-textarea')
@@ -763,10 +797,13 @@ export function Sidebar(): React.JSX.Element {
   const defaultHost = state.active?.host
 
   return (
+    <>
+    {narrow && <div className="sidebar-spacer" style={{ width: RAIL_WIDTH }} aria-hidden="true" />}
+    {drawer && <div className="sidebar-backdrop" data-testid="sidebar-backdrop" onClick={() => setDrawerOpen(false)} />}
     <aside
-      className={`sidebar${rail ? ' rail' : ''}`}
+      className={`sidebar${rail ? ' rail' : ''}${narrow ? ' narrow' : ''}${drawer ? ' drawer' : ''}`}
       ref={asideRef}
-      style={{ ['--sidebar-width' as string]: `${rail ? RAIL_WIDTH : width}px` }}
+      style={{ ['--sidebar-width' as string]: drawer ? 'min(320px, 85vw)' : `${rail ? RAIL_WIDTH : width}px` }}
     >
       {rail ? (
         <RailView
@@ -1016,7 +1053,7 @@ export function Sidebar(): React.JSX.Element {
                   const path = displayPath(s.cwd, host.home ?? '')
                   const isRenaming = renaming?.host === host.id && renaming.id === s.id
                   const isSelected = selected.has(selKey(host.id, s.id))
-                  const attach = (): void => dispatch({ type: 'attach', ref: { host: host.id, session: s.id } })
+                  const attach = (): void => attachRef({ host: host.id, session: s.id })
                   return (
                     <div
                       key={s.id}
@@ -1142,7 +1179,7 @@ export function Sidebar(): React.JSX.Element {
         aria-valuemax={SIDEBAR_MAX}
         aria-valuenow={rail ? RAIL_WIDTH : width}
         tabIndex={rail ? -1 : 0}
-        hidden={rail}
+        hidden={rail || narrow}
         onPointerDown={onResizeDown}
         onDoubleClick={() => commitWidth(SIDEBAR_DEFAULT)}
         onKeyDown={onResizeKey}
@@ -1303,5 +1340,6 @@ export function Sidebar(): React.JSX.Element {
         />
       )}
     </aside>
+    </>
   )
 }

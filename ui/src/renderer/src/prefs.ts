@@ -3,6 +3,7 @@
 export const ATTENTION_SORT_KEY = 'harness.attentionSort'
 export const NOTIFICATIONS_KEY = 'harness.notifications'
 export const SIDEBAR_RAIL_KEY = 'harness.sidebarRail'
+export const COMPOSE_BAR_KEY = 'harness.composeBar'
 export const SIDEBAR_WIDTH_KEY = 'harness.sidebarWidth'
 
 export const RUN_AS_KEY_PREFIX = 'harness.runAs.'
