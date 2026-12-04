@@ -23,6 +23,7 @@ and reviews, Haiku runs the mechanical steps.
 | 11 | ~~[Host CPU and memory](#9-host-cpu-and-memory)~~ (done, 0.16.0) | S–M | `feature/host-load` |
 | 12 | ~~[Web UI and Docker server](WEB.md)~~ (done, 0.17.0) | L | `feature/web-ui` |
 | 13 | ~~Mobile: touch scrolling, compose bar, phone layout~~ (done, 0.18.0) | M | `feature/mobile-input` |
+| 14 | ~~Installable home-screen app (PWA)~~ (done, 0.19.0) | S | `feature/pwa` |
 
 ## Already done (no work needed)
 

@@ -884,3 +884,31 @@ func TestUsersReloadsWhenFileChanges(t *testing.T) {
 		t.Error("Gen: bob missing after reload")
 	}
 }
+
+func TestPublicAssetsWithoutLogin(t *testing.T) {
+	f := newFixture(t, func(o *Options) {
+		o.Static = fstest.MapFS{
+			"index.html":           {Data: []byte("<html>INDEX</html>")},
+			"manifest.webmanifest": {Data: []byte(`{"name":"x"}`)},
+			"apple-touch-icon.png": {Data: []byte("PNG")},
+		}
+	})
+	w := f.do("GET", "/manifest.webmanifest", nil)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/manifest+json" || w.Body.String() != `{"name":"x"}` {
+		t.Fatalf("manifest: %d %q %q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+	if w := f.do("GET", "/apple-touch-icon.png", nil); w.Code != 200 || w.Body.String() != "PNG" {
+		t.Errorf("icon: %d %q", w.Code, w.Body.String())
+	}
+	// Listed but not built: 404, not the login redirect or index.html.
+	if w := f.do("GET", "/icon-512.png", nil); w.Code != 404 {
+		t.Errorf("missing icon: %d", w.Code)
+	}
+	// Everything else still needs a session.
+	if w := f.do("GET", "/index.html", nil); w.Code != 303 {
+		t.Errorf("index without login: %d", w.Code)
+	}
+	if w := f.do("GET", "/login", nil); !strings.Contains(w.Body.String(), `rel="apple-touch-icon"`) {
+		t.Error("login page has no apple-touch-icon link")
+	}
+}

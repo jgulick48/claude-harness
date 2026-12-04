@@ -91,6 +91,12 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("GET /auth/oidc/callback", h.oidcCallback)
 	mux.HandleFunc("GET /api/me", h.me)
 	mux.HandleFunc("GET /ws", h.ws)
+	// The web app manifest and its icons carry nothing private and must load
+	// without a session: browsers fetch the manifest without credentials, and
+	// iOS reads the home-screen icon from whatever page is open (often /login).
+	for _, p := range publicAssets {
+		mux.HandleFunc("GET /"+p, h.publicAsset)
+	}
 	// The api handler's own /healthz is token-only and internal; never public.
 	mux.HandleFunc("/healthz", http.NotFound)
 	mux.HandleFunc("/", h.staticUI)
@@ -336,6 +342,12 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in - Claude Harness</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Harness">
 <style>
 :root{color-scheme:light dark;--bg:#f5f5f7;--fg:#1d1d1f;--card:#fff;--bd:#d2d2d7;--ac:#c15f3c;--er:#b00020}
 @media (prefers-color-scheme:dark){:root{--bg:#161618;--fg:#ececf0;--card:#202024;--bd:#3a3a40;--ac:#d97757;--er:#ff6b6b}}
@@ -443,6 +455,37 @@ func (h *handler) staticUI(w http.ResponseWriter, r *http.Request) {
 	} else if strings.HasPrefix(p, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
+	http.ServeContent(w, r, p, st.ModTime(), rs)
+}
+
+// publicAssets are the files served without a login (see NewHandler).
+var publicAssets = []string{
+	"manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
+	"icon-maskable-512.png", "apple-touch-icon.png", "favicon-32.png",
+}
+
+func (h *handler) publicAsset(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	if h.static == nil {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := h.static.Open(p)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	rs, ok := f.(readSeeker)
+	if err != nil || !ok || st.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	if path.Ext(p) == ".webmanifest" {
+		w.Header().Set("Content-Type", "application/manifest+json")
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeContent(w, r, p, st.ModTime(), rs)
 }
 
