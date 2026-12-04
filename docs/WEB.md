@@ -139,6 +139,11 @@ identity_providers:
 | `GET /auth/oidc/callback` | none | Completes the flow, sets the cookie, 303 to `/`. |
 | `POST /logout` | cookie | Clears the cookie, 303 to `/login`. |
 | `GET /api/me` | cookie | `{"user":"…","method":"local"\|"oidc","sshPublicKey":"ssh-ed25519 …","version":"…"}`; 401 JSON without a valid cookie. |
+| `GET /sw.js` | none | The push service worker (static, no secrets); `Content-Type: text/javascript`, `Cache-Control: no-cache`. |
+| `GET /api/push` | cookie | `{"publicKey":"<VAPID key>","subscribed":[{"id","label","created"}]}` for the signed-in user (endpoints are never returned). |
+| `POST /api/push/subscribe` | cookie + Origin | Browser `PushSubscription` JSON plus optional `label`; 204. Endpoint must be an `https://` DNS name (no IP literals); keys are checked; max 50 subscriptions (409 beyond). Bodies over 8 KiB are rejected. |
+| `POST /api/push/unsubscribe` | cookie + Origin | `{"endpoint"}`; removes only the caller's own subscription; 204. |
+| `POST /api/push/test` | cookie + Origin | Sends a test notification to the caller's devices; `{"sent":n,"failed":m}`. |
 | `GET /ws` | cookie + Origin | Forwarded to the api handler. 401 before upgrade otherwise. |
 | `GET /*` | cookie | Static UI; unknown paths serve `index.html`. Without a cookie: 303 to `/login?next=…`. Responses carry `Content-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`. |
 
@@ -163,7 +168,7 @@ identity_providers:
 
 Web-only extras live on `window.harnessWeb` (`me`, `logout()`), not on
 `window.harness`, so the Electron bridge keys stay the same. When present the
-app shows the signed-in user, **Sign out**, and **Server SSH key…**. A `/ws`
+app shows the signed-in user, **Sign out**, **Server SSH key…** and **Notifications…**. `onAttach(cb)` delivers notification-tap and `?attach=` requests (queued until the app subscribes) and `pushActive()` says whether this device has a push subscription. A `/ws`
 close right after connecting, or a 401 from `/api/me`, sends the browser to
 `/login`.
 
@@ -173,7 +178,7 @@ Layouts and appearance stay in each browser's localStorage.
 
 The web build is an installable web app: `manifest.webmanifest` (standalone,
 start URL `/`) plus icons (`icon.svg`, `icon-192.png`, `icon-512.png`, a
-maskable 512, `apple-touch-icon.png` at 180 px). These files and nothing else
+maskable 512, `apple-touch-icon.png` at 180 px). These files, plus `sw.js`, and nothing else
 are served without a login, so the browser can read them from the login page.
 
 - **iPhone / iPad (Safari):** Share → Add to Home Screen. It opens full
@@ -183,6 +188,55 @@ are served without a login, so the browser can read them from the login page.
 
 iOS closes the WebSocket while the app is in the background; the UI
 reconnects when it comes back (the `onSystemResume` path).
+
+### Notifications
+
+When a Claude session switches to **waiting**, the server sends a Web Push
+notification to every device that turned notifications on, even with the app
+closed. Tapping it opens the app and attaches that session. It works for an
+installed iPhone/iPad home-screen app (iOS 16.4 or later), Android and desktop
+browsers.
+
+**Enable on iPhone/iPad:** Add to Home Screen (Safari Share menu), open
+Harness *from the home screen icon*, then Settings (⋯) → **Notifications…** →
+**Turn on for this device** and allow the prompt. Safari tabs on iOS cannot
+receive push; Android and desktop browsers work from a normal tab. **Send test
+notification** checks the whole path.
+
+Requirements:
+
+- HTTPS to the server (a TLS proxy or `--tls-*`); service workers and push do
+  not work over plain HTTP (except `localhost`).
+- The container needs outbound HTTPS to the push services (`fcm.googleapis.com`,
+  `*.push.apple.com`, `updates.push.services.mozilla.com`, and the like).
+
+How it works:
+
+- The server watches the host manager and every host's session list itself
+  (not through a browser connection). A session counts when it changes to
+  `waiting` from another state while it was already listed; the first list
+  seen for a host is only a baseline, so starting the server or adding a host
+  doesn't notify. The same session is notified at most once per 30 s.
+- Payload: title `<session> needs you`, body `<host> · <cwd>`, tag
+  `<host>/<session id>`. Sent with TTL 300 s and `Urgency: high`, 10 s timeout
+  per device. A 404/410 from the push service removes that subscription.
+- The service worker (`/sw.js`) always shows a notification (iOS requires it).
+  Tapping focuses an open window and attaches the session, or opens
+  `/?attach=<host>/<session>`.
+- A device with an active push subscription skips the in-page notification, so
+  you aren't alerted twice.
+
+Data in `<data>`: `vapid.json` (the server's VAPID key pair, 0600, created
+once, never overwritten; deleting it invalidates every subscription) and
+`push.json` (0600; `endpoint`, keys, user, device label, created; at most 50).
+Subscriptions belong to the signed-in user; a user only sees and removes their
+own devices, and the test button sends only to them. The notification text
+contains session and host names and paths, so sign-out doesn't stop pushes:
+use **Turn off for this device** first (or remove the entry from `push.json`).
+
+| Env | Meaning |
+|---|---|
+| `HARNESS_PUSH_SUBJECT` | VAPID contact, `mailto:you@example.com` or an `https://` URL. Default: `HARNESS_PUBLIC_URL` when it is https, else `mailto:admin@localhost`. Some push services (Apple) may reject a placeholder, so set this if iOS devices fail. |
 
 ## 7. Docker
 

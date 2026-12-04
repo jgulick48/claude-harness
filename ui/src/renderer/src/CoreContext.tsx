@@ -52,6 +52,8 @@ export function CoreProvider({ children }: { children: React.ReactNode }): React
     const allow = createDebounce(NOTIFY_DEBOUNCE_MS)
     const notifyWaiting = (hostId: string, s: Session): void => {
       if (!loadFlag(NOTIFICATIONS_KEY, true)) return
+      // A push subscription on this device delivers the alert (even with the app closed).
+      if (window.harnessWeb?.pushActive()) return
       const st = stateRef.current
       if (visibleRefs(st).some((r) => isViewing(r, hostId, s.id, document.hasFocus()))) return
       if (!allow(`${hostId}/${s.id}`, Date.now())) return
@@ -119,6 +121,9 @@ export function CoreProvider({ children }: { children: React.ReactNode }): React
       conn?.close()
     }
   }, [])
+
+  // Notification taps and ?attach= links (web build) ask to open a session.
+  useEffect(() => window.harnessWeb?.onAttach((ref) => dispatch({ type: 'attach', ref })), [])
 
   const connected = clientState.state === 'ready'
 

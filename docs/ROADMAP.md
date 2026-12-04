@@ -24,6 +24,7 @@ and reviews, Haiku runs the mechanical steps.
 | 12 | ~~[Web UI and Docker server](WEB.md)~~ (done, 0.17.0) | L | `feature/web-ui` |
 | 13 | ~~Mobile: touch scrolling, compose bar, phone layout~~ (done, 0.18.0) | M | `feature/mobile-input` |
 | 14 | ~~Installable home-screen app (PWA)~~ (done, 0.19.0) | S | `feature/pwa` |
+| 15 | ~~Push notifications when a session is waiting~~ (done, 0.20.0) | M | `feature/web-push` |
 
 ## Already done (no work needed)
 

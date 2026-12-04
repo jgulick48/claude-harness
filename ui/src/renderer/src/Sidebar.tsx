@@ -6,6 +6,7 @@ import { HooksDialog, type HooksMode } from './HooksDialog'
 import { HostCheckDialog } from './HostCheckDialog'
 import { UsageDialog } from './UsageDialog'
 import { ServerKeyDialog } from './ServerKeyDialog'
+import { PushDialog } from './PushDialog'
 import { SendPromptDialog } from './SendPromptDialog'
 import { keysWithStatus, pruneSelection, selKey, type PromptCandidate } from './sendPrompt'
 import { UsageIndicator } from './UsageIndicator'
@@ -237,6 +238,7 @@ function SettingsMenu({
   onUsage,
   onSendPrompt,
   onServerKey,
+  onPush,
   onClose
 }: {
   x: number
@@ -248,6 +250,7 @@ function SettingsMenu({
   onUsage: () => void
   onSendPrompt: () => void
   onServerKey: () => void
+  onPush: () => void
   onClose: () => void
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -278,6 +281,9 @@ function SettingsMenu({
           </div>
           <button className="ctx-item" role="menuitem" onClick={onServerKey}>
             Server SSH key…
+          </button>
+          <button className="ctx-item" role="menuitem" onClick={onPush}>
+            Notifications…
           </button>
           <button className="ctx-item" role="menuitem" onClick={() => web.logout()}>
             Sign out
@@ -532,6 +538,7 @@ export function Sidebar(): React.JSX.Element {
   const [checkHost, setCheckHost] = useState<Host | null>(null)
   const [usageOpen, setUsageOpen] = useState(false)
   const [serverKeyOpen, setServerKeyOpen] = useState(false)
+  const [pushOpen, setPushOpen] = useState(false)
   // Hosts showing CPU and memory (persisted), and hosts whose OS the core can't read (this session).
   const [loadHosts, setLoadHosts] = useState(() => loadLoadHosts())
   const [loadUnsupported, setLoadUnsupported] = useState<Set<string>>(new Set())
@@ -1258,6 +1265,10 @@ export function Sidebar(): React.JSX.Element {
             setSettings(null)
             setServerKeyOpen(true)
           }}
+          onPush={() => {
+            setSettings(null)
+            setPushOpen(true)
+          }}
           onToggleNotify={() => {
             const v = !notify
             saveFlag(NOTIFICATIONS_KEY, v)
@@ -1292,6 +1303,7 @@ export function Sidebar(): React.JSX.Element {
       {serverKeyOpen && window.harnessWeb && (
         <ServerKeyDialog sshPublicKey={window.harnessWeb.me.sshPublicKey} onClose={() => setServerKeyOpen(false)} />
       )}
+      {pushOpen && window.harnessWeb && <PushDialog onClose={() => setPushOpen(false)} />}
       {usageOpen && (
         <UsageDialog
           hosts={state.hosts}

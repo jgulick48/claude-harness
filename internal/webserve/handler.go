@@ -39,6 +39,7 @@ type Options struct {
 	SSHPublicKey  string
 	Logger        *slog.Logger
 	Limiter       *RateLimiter // default: 5 failures / 15 minutes
+	Push          *Push        // Web Push; nil turns the /api/push endpoints off
 }
 
 type handler struct {
@@ -91,6 +92,10 @@ func NewHandler(o Options) http.Handler {
 	mux.HandleFunc("GET /auth/oidc/callback", h.oidcCallback)
 	mux.HandleFunc("GET /api/me", h.me)
 	mux.HandleFunc("GET /ws", h.ws)
+	mux.HandleFunc("GET /api/push", h.pushInfo)
+	mux.HandleFunc("POST /api/push/subscribe", h.pushSubscribe)
+	mux.HandleFunc("POST /api/push/unsubscribe", h.pushUnsubscribe)
+	mux.HandleFunc("POST /api/push/test", h.pushTest)
 	// The web app manifest and its icons carry nothing private and must load
 	// without a session: browsers fetch the manifest without credentials, and
 	// iOS reads the home-screen icon from whatever page is open (often /login).
@@ -462,6 +467,7 @@ func (h *handler) staticUI(w http.ResponseWriter, r *http.Request) {
 var publicAssets = []string{
 	"manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
 	"icon-maskable-512.png", "apple-touch-icon.png", "favicon-32.png",
+	"sw.js", // the push service worker: static, no secrets, fetched without cookies on some browsers
 }
 
 func (h *handler) publicAsset(w http.ResponseWriter, r *http.Request) {
@@ -485,7 +491,12 @@ func (h *handler) publicAsset(w http.ResponseWriter, r *http.Request) {
 	if path.Ext(p) == ".webmanifest" {
 		w.Header().Set("Content-Type", "application/manifest+json")
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if p == "sw.js" {
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	http.ServeContent(w, r, p, st.ModTime(), rs)
 }
 
