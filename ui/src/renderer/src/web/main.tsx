@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createWebBridge, redirectOnAuthLoss } from './webBridge'
 import type { WebMe } from './harnessWeb'
+import { attachBus, initPush, pushActive } from './push'
 
 function toLogin(): void {
   location.assign('/login?next=' + encodeURIComponent(location.pathname + location.search))
@@ -52,7 +53,8 @@ async function boot(): Promise<void> {
     return
   }
   window.harness = createWebBridge()
-  window.harnessWeb = { me, logout }
+  window.harnessWeb = { me, logout, onAttach: attachBus.subscribe, pushActive }
+  initPush()
   // A socket that closes may mean the session ended; /api/me tells.
   let checking = false
   redirectOnAuthLoss(() => {

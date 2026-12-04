@@ -21,13 +21,15 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/jgulick48/claude-harness/internal/session"
 	"github.com/jgulick48/claude-harness/internal/version"
 )
 
 // Deps is what serve mode needs from the host program.
 type Deps struct {
 	// NewAPI builds the unchanged api handler (and the thing to Close at
-	// shutdown). withLocal says whether the local tmux host is included.
+	// shutdown). When the Closer is also a session.HostManager, serve mode
+	// watches it to send push notifications. withLocal says whether the local tmux host is included.
 	NewAPI func(token string, logger *slog.Logger, withLocal bool) (http.Handler, io.Closer, error)
 }
 
@@ -42,6 +44,7 @@ type Config struct {
 	TrustProxy, Local, LocalLogin                    bool
 	AdminUser, AdminPassword                         string
 	OIDC                                             *OIDCConfig
+	PushSubject                                      string
 }
 
 func envBool(v string, def bool) bool {
@@ -106,6 +109,7 @@ func ParseConfig(args []string, env LookupEnv, stderr io.Writer) (Config, error)
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return c, errors.New("--tls-cert and --tls-key must be given together")
 	}
+	c.PushSubject = env.get("HARNESS_PUSH_SUBJECT")
 	c.LocalLogin = envBool(env.get("HARNESS_LOCAL_LOGIN"), true)
 	c.AdminUser = orDefault(env.get("HARNESS_ADMIN_USER"), "admin")
 	var err error
@@ -246,6 +250,32 @@ func Serve(ctx context.Context, args []string, stderr io.Writer, env LookupEnv, 
 	}
 	if cfg.OIDC != nil {
 		opts.OIDC = NewOIDC(*cfg.OIDC, nil)
+	}
+	pushKeys, err := LoadOrCreateVAPID(filepath.Join(data, "vapid.json"))
+	if err != nil {
+		logger.Error("vapid keys", "err", err)
+		return 1
+	}
+	pushStore, err := OpenPushStore(filepath.Join(data, "push.json"))
+	if err != nil {
+		logger.Error("push subscriptions", "err", err)
+		return 1
+	}
+	push := &Push{
+		Keys: pushKeys, Store: pushStore, Logger: logger,
+		Sender: NewWebPushSender(pushKeys, pushSubject(cfg.PushSubject, cfg.PublicURL), nil),
+	}
+	opts.Push = push
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	// The host manager is the closer NewAPI returned (see Deps.NewAPI).
+	if hm, ok := closer.(session.HostManager); ok {
+		w := NewWatcher(hm, func(p PushPayload) {
+			go push.Broadcast(watchCtx, p)
+		})
+		go w.Run(watchCtx)
+	} else {
+		logger.Warn("push notifications disabled: core did not expose its host manager")
 	}
 	srv := &http.Server{Handler: NewHandler(opts), ReadHeaderTimeout: 10 * time.Second}
 
