@@ -169,6 +169,21 @@ close right after connecting, or a 401 from `/api/me`, sends the browser to
 
 Layouts and appearance stay in each browser's localStorage.
 
+### Home-screen app
+
+The web build is an installable web app: `manifest.webmanifest` (standalone,
+start URL `/`) plus icons (`icon.svg`, `icon-192.png`, `icon-512.png`, a
+maskable 512, `apple-touch-icon.png` at 180 px). These files and nothing else
+are served without a login, so the browser can read them from the login page.
+
+- **iPhone / iPad (Safari):** Share → Add to Home Screen. It opens full
+  screen, with its own icon and entry in the app switcher, and keeps its own
+  login.
+- **Android (Chrome):** menu → Install app (or Add to Home screen).
+
+iOS closes the WebSocket while the app is in the background; the UI
+reconnects when it comes back (the `onSystemResume` path).
+
 ## 7. Docker
 
 The `Dockerfile` at the repo root has three stages: node 22 builds the web
