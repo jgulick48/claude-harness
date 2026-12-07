@@ -186,8 +186,13 @@ are served without a login, so the browser can read them from the login page.
   login.
 - **Android (Chrome):** menu → Install app (or Add to Home screen).
 
-iOS closes the WebSocket while the app is in the background; the UI
-reconnects when it comes back (the `onSystemResume` path).
+iOS closes the WebSocket while the app is in the background, sometimes
+without telling the page. The UI reopens it on its own: a closed socket
+retries with backoff (0.5 s doubling to 10 s), and returning to the app
+(`visibilitychange`, `pageshow`, `online`) checks the socket at once with a
+ping, replacing it if no pong comes back within 4 s. Open terminals
+reattach to their tmux sessions. A ping unanswered for 30 s also counts as
+a lost connection.
 
 ### Notifications
 

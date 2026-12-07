@@ -36,6 +36,8 @@ const rows = (p: Locator): Locator => p.locator('.xterm-rows')
 async function typeInto(page: Page, p: Locator, cmd: string, expected: string): Promise<void> {
   await p.locator('.xterm').click()
   await expect(p).toHaveAttribute('data-focused', 'true')
+  // Keys typed before the pane has attached are dropped; wait for the prompt.
+  await expect(rows(p)).toContainText('$')
   await page.keyboard.type(cmd)
   await page.keyboard.press('Enter')
   await expect(rows(p)).toContainText(expected)

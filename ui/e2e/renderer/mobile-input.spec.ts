@@ -71,7 +71,8 @@ test('compose bar: text + Send, key row, toggle', async ({ page }) => {
   await input.fill('sleep 300')
   await page.getByTestId('compose-send').tap()
   await page.getByRole('button', { name: 'Ctrl+C (interrupt)' }).tap()
-  await expect(page.locator('.xterm-rows')).toContainText('^C')
+  // The prompt returns; macOS bash may not echo ^C.
+  await expect(page.locator('.xterm-rows')).toContainText(/sleep 300\s*(\^C)?\s*\$/)
   await page.getByRole('button', { name: 'Up', exact: true }).tap()
   await expect(page.locator('.xterm-rows')).toContainText('$ sleep 300')
   await page.getByRole('button', { name: 'Ctrl+C (interrupt)' }).tap()
