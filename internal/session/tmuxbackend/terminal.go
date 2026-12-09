@@ -18,8 +18,50 @@ const (
 	writeChunk    = 256 // bytes of input per send-keys command
 	outputBuffer  = 64
 	commandTimout = 10 * time.Second
-	paneFormat    = "#{session_id} #{pane_id} #{cursor_x} #{cursor_y} #{alternate_on}"
+	// The last field is one digit per entry of modeFlags (unknown flags on an
+	// older tmux expand to 0).
+	paneFormat = "#{session_id} #{pane_id} #{cursor_x} #{cursor_y} #{alternate_on} " +
+		"#{?mouse_standard_flag,1,0}#{?mouse_button_flag,1,0}#{?mouse_all_flag,1,0}" +
+		"#{?mouse_sgr_flag,1,0}#{?mouse_utf8_flag,1,0}#{?keypad_cursor_flag,1,0}" +
+		"#{?keypad_flag,1,0}#{?cursor_flag,1,0}"
 )
+
+// modeFlags maps each digit of paneFormat's last field to the sequences that
+// turn that mode on and off. A captured screen does not carry them, so a seed
+// replays them: without mouse tracking, xterm turns the wheel into arrow keys
+// in the alternate screen (Claude Code's full-screen UI then pages through
+// prompt history instead of scrolling).
+var modeFlags = []struct{ on, off string }{
+	{"\x1b[?1000h", "\x1b[?1000l"}, // mouse_standard_flag
+	{"\x1b[?1002h", "\x1b[?1002l"}, // mouse_button_flag
+	{"\x1b[?1003h", "\x1b[?1003l"}, // mouse_all_flag
+	{"\x1b[?1006h", "\x1b[?1006l"}, // mouse_sgr_flag
+	{"\x1b[?1005h", "\x1b[?1005l"}, // mouse_utf8_flag
+	{"\x1b[?1h", "\x1b[?1l"},       // keypad_cursor_flag (application cursor keys)
+	{"\x1b=", "\x1b>"},             // keypad_flag (application keypad)
+	{"\x1b[?25h", "\x1b[?25l"},     // cursor_flag (cursor visible)
+}
+
+// modeSeq renders the pane's input modes from paneFormat's flag digits. Every
+// mode is set explicitly so a re-seed also clears modes an earlier app left on.
+// An unparseable field yields "" (the terminal keeps its current modes).
+func modeSeq(flags string) string {
+	if len(flags) != len(modeFlags) {
+		return ""
+	}
+	var sb strings.Builder
+	for i, m := range modeFlags {
+		switch flags[i] {
+		case '1':
+			sb.WriteString(m.on)
+		case '0':
+			sb.WriteString(m.off)
+		default:
+			return ""
+		}
+	}
+	return sb.String()
+}
 
 var (
 	errSessionEnded = errors.New("session ended")
@@ -35,6 +77,7 @@ type paneInfo struct {
 	pane    string
 	cx, cy  int
 	alt     bool
+	modes   string // escape sequences restoring the pane's input modes
 }
 
 type terminal struct {
@@ -138,7 +181,7 @@ func (t *terminal) queryPane(ctx context.Context) (paneInfo, uint64, error) {
 		return paneInfo{}, 0, errors.New("tmux: empty display reply")
 	}
 	f := strings.Fields(lines[0])
-	if len(f) != 5 {
+	if len(f) != 5 && len(f) != 6 {
 		return paneInfo{}, 0, fmt.Errorf("tmux: unexpected pane info %q", lines[0])
 	}
 	cx, err1 := strconv.Atoi(f[2])
@@ -146,7 +189,11 @@ func (t *terminal) queryPane(ctx context.Context) (paneInfo, uint64, error) {
 	if err1 != nil || err2 != nil {
 		return paneInfo{}, 0, fmt.Errorf("tmux: unexpected pane info %q", lines[0])
 	}
-	return paneInfo{session: f[0], pane: f[1], cx: cx, cy: cy, alt: f[4] == "1"}, seq, nil
+	pi := paneInfo{session: f[0], pane: f[1], cx: cx, cy: cy, alt: f[4] == "1"}
+	if len(f) == 6 {
+		pi.modes = modeSeq(f[5])
+	}
+	return pi, seq, nil
 }
 
 // snapshot captures the active pane. The returned seq is the notification
@@ -175,14 +222,15 @@ func (t *terminal) snapshot(ctx context.Context, rows int) (pi paneInfo, seed []
 		if (after.pane != pi.pane || after.alt != pi.alt) && attempt < 3 {
 			continue
 		}
-		return pi, buildSeed(lines, after.alt, after.cx, after.cy, rows), seq, nil
+		return pi, buildSeed(lines, after.alt, after.modes, after.cx, after.cy, rows), seq, nil
 	}
 }
 
 // buildSeed renders captured screen lines as terminal output that ends with
 // exactly `rows` lines on screen (so the cursor position is relative to the
-// visible screen) and the cursor at (cx, cy), both 0-based.
-func buildSeed(lines []string, alt bool, cx, cy, rows int) []byte {
+// visible screen) and the cursor at (cx, cy), both 0-based, followed by the
+// pane's input modes (see modeSeq).
+func buildSeed(lines []string, alt bool, modes string, cx, cy, rows int) []byte {
 	for len(lines) < rows {
 		lines = append(lines, "")
 	}
@@ -202,6 +250,7 @@ func buildSeed(lines []string, alt bool, cx, cy, rows int) []byte {
 		cx = 0
 	}
 	fmt.Fprintf(&sb, "\x1b[%d;%dH", cy+1, cx+1)
+	sb.WriteString(modes)
 	return []byte(sb.String())
 }
 

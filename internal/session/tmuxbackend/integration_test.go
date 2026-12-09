@@ -374,9 +374,13 @@ func TestAttachSeedContainsHistory(t *testing.T) {
 	if !strings.Contains(seed, "line1") || !strings.Contains(seed, "line2") {
 		t.Errorf("seed lacks lines: %q", seed)
 	}
-	// Seed ends with an absolute cursor position.
-	if !strings.Contains(seed[len(seed)-12:], "H") {
-		t.Errorf("seed tail %q", seed[len(seed)-12:])
+	// The screen ends with an absolute cursor position, then the input modes.
+	body, modes, ok := strings.Cut(seed, "\x1b[?1000")
+	if !ok || !strings.Contains(body[len(body)-12:], "H") {
+		t.Errorf("seed tail %q", seed[len(seed)-40:])
+	}
+	if !strings.Contains(modes, "\x1b[?1003l") || !strings.HasSuffix(modes, "\x1b[?25h") {
+		t.Errorf("modes for a plain shell: %q", modes)
 	}
 	if n := strings.Count(seed, "\r\n") + 1; n != 24 {
 		t.Errorf("seed has %d lines, want exactly 24 for a fresh 24-row window", n)
@@ -431,6 +435,25 @@ func TestAttachAlternateScreen(t *testing.T) {
 	}
 	if n := strings.Count(seed, "\r\n") + 1; n != 24 {
 		t.Errorf("alt seed has %d lines", n)
+	}
+}
+
+// A full-screen app with mouse tracking (Claude Code) keeps it across a
+// reattach; otherwise xterm turns the wheel into arrow keys.
+func TestAttachRestoresMouseModes(t *testing.T) {
+	b := newTestBackend(t)
+	s := mustCreate(t, b, session.CreateOptions{Dir: t.TempDir()})
+	tm(t, b, "send-keys", "-t", s.ID, "-l", `printf '\033[?1049h\033[?1003h\033[?1006h\033[?1hFULL'; sleep 30`)
+	tm(t, b, "send-keys", "-t", s.ID, "Enter")
+	waitFor(t, func() bool {
+		return tm(t, b, "display", "-p", "-t", s.ID, "#{mouse_all_flag}#{mouse_sgr_flag}") == "11"
+	})
+	term := attach(t, b, s, 80, 24)
+	seed := string(<-term.Output())
+	for _, want := range []string{"\x1b[?1003h", "\x1b[?1006h", "\x1b[?1h", "\x1b[?1000l"} {
+		if !strings.Contains(seed, want) {
+			t.Errorf("seed lacks %q: %q", want, seed[len(seed)-80:])
+		}
 	}
 }
 
