@@ -92,20 +92,41 @@ func TestSendKeysCommands(t *testing.T) {
 }
 
 func TestBuildSeed(t *testing.T) {
-	got := string(buildSeed([]string{"hist", "a", "b"}, false, 3, 1, 2))
+	got := string(buildSeed([]string{"hist", "a", "b"}, false, "", 3, 1, 2))
 	want := "hist\x1b[0m\r\na\x1b[0m\r\nb\x1b[0m\x1b[2;4H"
 	if got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
 	// Padded up to rows; alternate screen prefix.
-	got = string(buildSeed([]string{"x"}, true, 0, 0, 3))
+	got = string(buildSeed([]string{"x"}, true, "", 0, 0, 3))
 	want = "\x1b[?1049hx\x1b[0m\r\n\x1b[0m\r\n\x1b[0m\x1b[1;1H"
 	if got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
 	// Cursor row clamped to the screen.
-	if got := string(buildSeed([]string{"x", "y"}, false, 0, 9, 2)); !strings.HasSuffix(got, "\x1b[2;1H") {
+	if got := string(buildSeed([]string{"x", "y"}, false, "", 0, 9, 2)); !strings.HasSuffix(got, "\x1b[2;1H") {
 		t.Errorf("clamp: %q", got)
+	}
+}
+
+func TestModeSeq(t *testing.T) {
+	// Claude Code full-screen: any-event mouse with SGR encoding, cursor visible.
+	got := modeSeq("00110001")
+	want := "\x1b[?1000l\x1b[?1002l\x1b[?1003h\x1b[?1006h\x1b[?1005l\x1b[?1l\x1b>\x1b[?25h"
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+	if got := modeSeq("00000110"); !strings.Contains(got, "\x1b[?1h") || !strings.Contains(got, "\x1b=") || !strings.HasSuffix(got, "\x1b[?25l") {
+		t.Errorf("keypad/cursor: %q", got)
+	}
+	for _, bad := range []string{"", "0011", "001100011", "0011000x"} {
+		if got := modeSeq(bad); got != "" {
+			t.Errorf("modeSeq(%q) = %q, want empty", bad, got)
+		}
+	}
+	// The modes follow the cursor move at the end of the seed.
+	if got := string(buildSeed([]string{"x"}, true, "\x1b[?1003h", 0, 0, 1)); !strings.HasSuffix(got, "\x1b[1;1H\x1b[?1003h") {
+		t.Errorf("seed: %q", got)
 	}
 }
 
