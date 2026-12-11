@@ -100,6 +100,11 @@ export function connectCore(opts: CoreClientOptions): CoreClient {
   let dead = false
   let timer: ReturnType<typeof setInterval> | null = null
   const probes = new Set<ReturnType<typeof setTimeout>>()
+  // Requests and input made before the hello are held, then sent in order:
+  // send() on a socket that is still connecting throws (Safari: "The object
+  // is in an invalid state"), which a pane attaching right after a reconnect
+  // would otherwise hit.
+  let queue: Array<string | Uint8Array> = []
   let nextId = 1
   const pings = new Map<number, number>()
   const requests = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
@@ -126,6 +131,7 @@ export function connectCore(opts: CoreClientOptions): CoreClient {
     stopTimer()
     dead = true
     rejectAll(message)
+    queue = []
     if (current.state !== 'error') emit({ state: 'error', message })
   }
   // A socket can stay "open" after the network or a suspended page lost it.
@@ -197,6 +203,17 @@ export function connectCore(opts: CoreClientOptions): CoreClient {
         ws.close()
         return
       }
+      // Flush what was held before announcing ready, so order is kept.
+      const held = queue
+      queue = []
+      for (const d of held) {
+        try {
+          ws.send(d)
+        } catch (e) {
+          fail(`send failed: ${(e as Error).message}`)
+          return
+        }
+      }
       emit({ state: 'ready', version: String(msg.version), protocol: msg.protocol, latencyMs: null })
       ping()
       timer = setInterval(ping, interval)
@@ -239,8 +256,13 @@ export function connectCore(opts: CoreClientOptions): CoreClient {
       const id = nextId++
       return new Promise<T>((resolve, reject) => {
         requests.set(id, { resolve: resolve as (v: unknown) => void, reject })
+        const text = JSON.stringify({ ...params, type, id })
+        if (current.state !== 'ready') {
+          queue.push(text)
+          return
+        }
         try {
-          ws.send(JSON.stringify({ ...params, type, id }))
+          ws.send(text)
         } catch (e) {
           requests.delete(id)
           reject(new CoreError((e as Error).message, 'closed'))
@@ -279,6 +301,10 @@ export function connectCore(opts: CoreClientOptions): CoreClient {
     },
     sendInput(id, data) {
       if (dead) return
+      if (current.state !== 'ready') {
+        queue.push(encodeFrame(id, data))
+        return
+      }
       try {
         ws.send(encodeFrame(id, data))
       } catch {

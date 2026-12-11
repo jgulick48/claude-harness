@@ -166,10 +166,42 @@ describe('coreClient', () => {
 
   it('sendInput prepends a big-endian stream id and UTF-8 encodes strings', () => {
     const { ws, client } = setup()
+    ws.recv(hello)
     client.sendInput(0x01020304, 'héy')
-    expect([...(ws.sent[0] as Uint8Array)]).toEqual([1, 2, 3, 4, 0x68, 0xc3, 0xa9, 0x79])
+    expect([...(ws.sent[1] as Uint8Array)]).toEqual([1, 2, 3, 4, 0x68, 0xc3, 0xa9, 0x79])
     client.sendInput(1, new Uint8Array([0xff, 0x00]))
-    expect([...(ws.sent[1] as Uint8Array)]).toEqual([0, 0, 0, 1, 0xff, 0])
+    expect([...(ws.sent[2] as Uint8Array)]).toEqual([0, 0, 0, 1, 0xff, 0])
+    client.close()
+  })
+
+  it('holds requests and input made before the hello, then sends them in order', async () => {
+    const { ws, client } = setup()
+    // A browser socket throws on send() while still connecting.
+    const realSend = ws.send.bind(ws)
+    let open = false
+    ws.send = (d) => {
+      if (!open) throw new Error('The object is in an invalid state.')
+      realSend(d)
+    }
+    const p = client.request<{ stream: number }>('term.attach', { host: 'local', session: '$1' })
+    client.sendInput(7, 'x')
+    expect(ws.sent).toHaveLength(0)
+    open = true
+    ws.recv(hello)
+    expect(ws.json(0)).toMatchObject({ type: 'term.attach', id: 1, session: '$1' })
+    expect([...(ws.sent[1] as Uint8Array)]).toEqual([0, 0, 0, 7, 0x78])
+    expect(ws.json(2).type).toBe('ping')
+    ws.recv({ type: 'result', id: 1, result: { stream: 3 } })
+    await expect(p).resolves.toEqual({ stream: 3 })
+    client.close()
+  })
+
+  it('held requests are rejected, not sent, when the connection fails first', async () => {
+    const { ws, client } = setup()
+    const p = client.request('hosts.list')
+    ws.onclose?.({})
+    await expect(p).rejects.toThrow(/closed/)
+    expect(ws.sent).toHaveLength(0)
   })
 })
 
