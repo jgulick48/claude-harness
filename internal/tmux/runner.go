@@ -46,6 +46,13 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// utf8Flag makes tmux treat the client as UTF-8 whatever the locale. Without
+// it, a client whose LC_ALL/LC_CTYPE/LANG lacks UTF-8 (typical for a
+// non-interactive SSH command to macOS, which gets no LANG) has its output
+// sanitized: control characters such as the \x1f field separator in our -F
+// formats become "_", so no list line parses.
+const utf8Flag = "-u"
+
 // LocalRunner runs the tmux binary on this machine.
 type LocalRunner struct {
 	Bin    string // default "tmux"
@@ -58,7 +65,7 @@ func (r *LocalRunner) command(args []string) (string, []string) {
 	if bin == "" {
 		bin = "tmux"
 	}
-	var full []string
+	full := []string{utf8Flag}
 	if r.Socket != "" {
 		full = append(full, "-L", r.Socket)
 	}
