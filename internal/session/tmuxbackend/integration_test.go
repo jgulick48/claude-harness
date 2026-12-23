@@ -775,3 +775,30 @@ func TestReadStatusFilesSkipsSpecialFiles(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// A non-interactive SSH command to macOS gets no LANG. Without tmux -u, the
+// \x1f field separator came back as "_", nothing parsed, and a second session
+// in the same directory failed with "duplicate session".
+func TestListAndCreateWithCLocale(t *testing.T) {
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_CTYPE", "")
+	t.Setenv("LANG", "C")
+	b := newTestBackend(t)
+	dir := t.TempDir()
+	first := mustCreate(t, b, session.CreateOptions{Dir: dir})
+	second := mustCreate(t, b, session.CreateOptions{Dir: dir})
+	if first.Name == second.Name {
+		t.Fatalf("same name twice: %q", first.Name)
+	}
+	list, err := b.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, s := range list {
+		names[s.Name] = true
+	}
+	if !names[first.Name] || !names[second.Name] {
+		t.Errorf("list %v lacks %q or %q", names, first.Name, second.Name)
+	}
+}

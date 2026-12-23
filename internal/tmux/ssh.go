@@ -26,7 +26,8 @@ func (r *SSHRunner) cmdline(args []string) string {
 	if bin == "" {
 		bin = "tmux"
 	}
-	parts := []string{ShellQuote(bin)}
+	// -u: see utf8Flag.
+	parts := []string{ShellQuote(bin), utf8Flag}
 	if r.Socket != "" {
 		parts = append(parts, "-L", ShellQuote(r.Socket))
 	}
