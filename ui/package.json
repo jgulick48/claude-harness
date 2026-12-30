@@ -9,6 +9,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.e2e.json",
+    "format": "prettier --write",
+    "format:check": "prettier --check",
     "test": "vitest run",
     "build:web": "vite build -c vite.web.config.ts",
     "package": "electron-vite build && electron-builder --dir --publish never",
@@ -36,6 +38,7 @@
     "electron": "45.0.0",
     "electron-builder": "26.18.1",
     "electron-vite": "6.0.0",
+    "prettier": "3.10.3",
     "typescript": "7.0.2",
     "vite": "8.3.5",
     "vitest": "5.1.0"
