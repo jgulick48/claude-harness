@@ -31,6 +31,16 @@ make package      # build bin/harness-core and create an unsigned app build
 make help         # list all targets
 ```
 
+UI code is formatted with Prettier using `ui/.prettierrc.json` (no
+semicolons, single quotes, 120 columns). Format only the files you change,
+since much of the existing code predates the config:
+
+```sh
+cd ui && npm run format -- src/renderer/src/Foo.tsx e2e/renderer/foo.spec.ts
+```
+
+Go code uses `gofmt` (`make fmt`).
+
 The app launches the core binary from `bin/`. Set `HARNESS_CORE_PATH` to override the core binary path the app uses.
 
 The core uses the local tmux server by default. For development and tests you can point it elsewhere:
