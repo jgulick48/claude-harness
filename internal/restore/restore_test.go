@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -289,6 +290,9 @@ func TestFirstSightRecords(t *testing.T) {
 	}
 	waitFor(t, "file", func() bool { _, err := os.Stat(e.path); return err == nil })
 	st, _ := os.Stat(e.path)
+	if runtime.GOOS == "windows" {
+		return // no Unix permission bits
+	}
 	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}

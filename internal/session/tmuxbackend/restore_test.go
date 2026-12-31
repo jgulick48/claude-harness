@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -39,6 +40,16 @@ func TestCreateColorAndStartDir(t *testing.T) {
 }
 
 func TestCreateClaudeResume(t *testing.T) {
+	// Stub claude (never run the real binary) and print its arguments on a
+	// short line of their own, so a long prompt wrapping the typed command
+	// doesn't matter. Login shells reset PATH, hence a function in .profile.
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte("claude() { echo \"stub-claude:$*:\"; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	// Before the first Create: the tmux server keeps the environment it
+	// started with, and every session inherits it.
 	b := newTestBackend(t)
 	ctx := context.Background()
 	for _, id := range []string{"a b", "x;rm", "$(x)", strings.Repeat("a", 129)} {
@@ -55,12 +66,11 @@ func TestCreateClaudeResume(t *testing.T) {
 
 	s := mustCreate(t, b, session.CreateOptions{Dir: t.TempDir(), Command: session.CommandClaude, ClaudeResume: "abc-123"})
 	waitFor(t, func() bool {
-		return strings.Contains(tm(t, b, "capture-pane", "-p", "-t", s.ID), "claude --resume 'abc-123'") ||
-			strings.Contains(tm(t, b, "capture-pane", "-p", "-t", s.ID), "claude --resume abc-123")
+		return strings.Contains(tm(t, b, "capture-pane", "-p", "-J", "-t", s.ID), "stub-claude:--resume abc-123:")
 	})
 	c := mustCreate(t, b, session.CreateOptions{Dir: t.TempDir(), Command: session.CommandClaude, ClaudeContinue: true})
 	waitFor(t, func() bool {
-		return strings.Contains(tm(t, b, "capture-pane", "-p", "-t", c.ID), "claude --continue")
+		return strings.Contains(tm(t, b, "capture-pane", "-p", "-J", "-t", c.ID), "stub-claude:--continue:")
 	})
 }
 
