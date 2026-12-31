@@ -41,6 +41,7 @@ The core uses the local tmux server by default. For development and tests you ca
 | `HARNESS_TMUX_SOCKET` | use a separate tmux server, passed as `tmux -L <name>` |
 | `HARNESS_TMUX_CONFIG` | tmux config file, passed as `-f` (e.g. `/dev/null`) |
 | `HARNESS_HOSTS_FILE` | saved SSH hosts (default `<user config dir>/claude-harness/hosts.json`) |
+| `HARNESS_SESSIONS_FILE` | managed sessions to restore after a host reboot (default `<user config dir>/claude-harness/sessions.json`); restore is off when `HARNESS_TMUX_SOCKET` is set without it |
 | `HARNESS_SSH_CONFIG` | ssh config file (default `~/.ssh/config`) |
 | `HARNESS_KNOWN_HOSTS` | known_hosts file (default `~/.ssh/known_hosts`) |
 

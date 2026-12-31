@@ -111,6 +111,8 @@ function HostMenu({
   showLoad,
   loadOn,
   onToggleLoad,
+  autoRestore,
+  onToggleAutoRestore,
   onClose
 }: {
   menu: HostMenuState
@@ -125,6 +127,9 @@ function HostMenu({
   showLoad: boolean
   loadOn: boolean
   onToggleLoad: () => void
+  /** Restore-after-reboot setting; null while unknown or when the core has it disabled. */
+  autoRestore: boolean | null
+  onToggleAutoRestore: () => void
   onClose: () => void
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -171,6 +176,11 @@ function HostMenu({
           {showLoad && (
             <button className="ctx-item" role="menuitemcheckbox" aria-checked={loadOn} onClick={onToggleLoad}>
               Show CPU and memory
+            </button>
+          )}
+          {autoRestore !== null && (
+            <button className="ctx-item" role="menuitemcheckbox" aria-checked={autoRestore} onClick={onToggleAutoRestore}>
+              Restore sessions after reboot
             </button>
           )}
           {canRemoveHooks(menu.host) && (
@@ -555,6 +565,22 @@ export function Sidebar(): React.JSX.Element {
   const [promptFor, setPromptFor] = useState<ReadonlySet<string> | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+
+  // Per-host "restore sessions after reboot"; fetched when the host menu opens.
+  // null = the core has the feature disabled (code "unavailable") or not loaded.
+  const [autoRestore, setAutoRestore] = useState<Record<string, boolean | null>>({})
+  const menuHostId = hostMenu?.host.id
+  useEffect(() => {
+    if (!client || !menuHostId) return
+    let live = true
+    client
+      .request<{ enabled: boolean }>('hosts.getAutoRestore', { host: menuHostId })
+      .then((r) => live && setAutoRestore((m) => ({ ...m, [menuHostId]: r.enabled })))
+      .catch(() => live && setAutoRestore((m) => ({ ...m, [menuHostId]: null })))
+    return () => {
+      live = false
+    }
+  }, [client, menuHostId])
 
   const act = (p: Promise<unknown>): void => {
     setActionError(null)
@@ -1232,6 +1258,20 @@ export function Sidebar(): React.JSX.Element {
             const h = hostMenu.host
             setHostMenu(null)
             toggleLoad(h.id)
+          }}
+          autoRestore={autoRestore[hostMenu.host.id] ?? null}
+          onToggleAutoRestore={() => {
+            const h = hostMenu.host
+            const enabled = !autoRestore[h.id]
+            setHostMenu(null)
+            if (!client) return
+            setAutoRestore((m) => ({ ...m, [h.id]: enabled }))
+            act(
+              client.request('hosts.setAutoRestore', { host: h.id, enabled }).catch((e: Error) => {
+                setAutoRestore((m) => ({ ...m, [h.id]: !enabled }))
+                throw e
+              })
+            )
           }}
           onRemove={() => {
             const h = hostMenu.host

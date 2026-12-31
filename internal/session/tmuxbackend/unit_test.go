@@ -216,25 +216,25 @@ func TestRunAsCommand(t *testing.T) {
 		{"bob", "/o'x", "shell", `sudo -iu 'bob' -- sh -c 'cd '\''/o'\''\'\'''\''x'\'' || echo '\''harness: directory not found: /o'\''\'\'''\''x'\'' >&2; exec "$SHELL" -l'`},
 	}
 	for _, tc := range tests {
-		if got := runAsCommand("", tc.user, tc.dir, tc.cmd, "", ""); got != tc.want {
+		if got := runAsCommand("", tc.user, tc.dir, tc.cmd, "", false, "", ""); got != tc.want {
 			t.Errorf("runAsCommand(%q,%q,%q)\n got  %s\n want %s", tc.user, tc.dir, tc.cmd, got, tc.want)
 		}
 	}
-	if got, want := runAsCommand("/opt/my sudo", "bob", "", "shell", "", ""), `'/opt/my sudo' -iu 'bob' -- sh -c 'exec "$SHELL" -l'`; got != want {
+	if got, want := runAsCommand("/opt/my sudo", "bob", "", "shell", "", false, "", ""), `'/opt/my sudo' -iu 'bob' -- sh -c 'exec "$SHELL" -l'`; got != want {
 		t.Errorf("custom sudo:\n got  %s\n want %s", got, want)
 	}
 }
 
 func TestRunAsCommandStatus(t *testing.T) {
 	file := "/tmp/claude-harness-status-1000/0123456789abcdef0123456789abcdef"
-	settings := "/tmp/claude-harness-status-1000/settings-v2.json"
+	settings := "/tmp/claude-harness-status-1000/settings-v3.json"
 	tests := []struct{ sudo, dir, cmd, want string }{
 		{"", "~/src/app", "claude", `sudo -iu 'bob' -- env HARNESS_STATUS_FILE='` + file + `' sh -c 'cd "$HOME"/'\''src/app'\'' || echo '\''harness: directory not found: ~/src/app'\'' >&2; claude --settings '\''` + settings + `'\''; exec "$SHELL" -l'`},
 		{"", "", "shell", `sudo -iu 'bob' -- env HARNESS_STATUS_FILE='` + file + `' sh -c 'exec "$SHELL" -l'`},
 		{"/opt/my sudo", "", "claude", `'/opt/my sudo' -iu 'bob' -- env HARNESS_STATUS_FILE='` + file + `' sh -c 'claude --settings '\''` + settings + `'\''; exec "$SHELL" -l'`},
 	}
 	for _, tc := range tests {
-		if got := runAsCommand(tc.sudo, "bob", tc.dir, tc.cmd, file, settings); got != tc.want {
+		if got := runAsCommand(tc.sudo, "bob", tc.dir, tc.cmd, "", false, file, settings); got != tc.want {
 			t.Errorf("runAsCommand(%q,%q)\n got  %s\n want %s", tc.dir, tc.cmd, got, tc.want)
 		}
 	}
@@ -251,7 +251,7 @@ func TestStatusFileHelpers(t *testing.T) {
 		d + "/x/" + tok:                false,
 		"/etc/" + tok:                  false,
 		d + "/" + strings.ToUpper(tok): false,
-		d + "/hook-v2.sh":              false,
+		d + "/hook-v3.sh":              false,
 		"":                             false,
 	} {
 		if got := validStatusFile(d, p); got != want {
@@ -264,19 +264,22 @@ func TestStatusFileHelpers(t *testing.T) {
 	for in, want := range map[string]struct {
 		state string
 		at    int64
+		sid   string
 		ok    bool
 	}{
-		"working 1794420400": {"working", 1794420400, true},
-		" idle 5 \n":         {"idle", 5, true},
-		"":                   {},
-		"working":            {},
-		"working x":          {},
-		"working 0":          {},
-		"working 1 extra":    {},
+		"working 1794420400":   {"working", 1794420400, "", true},
+		" idle 5 \n":           {"idle", 5, "", true},
+		"idle 5 abc-DEF_123\n": {"idle", 5, "abc-DEF_123", true},
+		"idle 5 a;b":           {"idle", 5, "", true},
+		"":                     {},
+		"working":              {},
+		"working x":            {},
+		"working 0":            {},
+		"working 1 a b":        {},
 	} {
-		st, at, ok := parseStatusFile(in)
-		if st != want.state || at != want.at || ok != want.ok {
-			t.Errorf("parseStatusFile(%q) = %q %d %v", in, st, at, ok)
+		st, at, sid, ok := parseStatusFile(in)
+		if st != want.state || at != want.at || ok != want.ok || sid != want.sid {
+			t.Errorf("parseStatusFile(%q) = %q %d %q %v", in, st, at, sid, ok)
 		}
 	}
 	if len(newStatusToken()) != 32 || !statusFileNameRe.MatchString(newStatusToken()) {
@@ -294,5 +297,45 @@ func TestUserNameValidation(t *testing.T) {
 		if userNameRe.MatchString(bad) {
 			t.Errorf("%q should be invalid", bad)
 		}
+	}
+}
+
+func TestClaudeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		resume   string
+		cont     bool
+		settings string
+		want     string
+	}{
+		{"", false, "", "claude"},
+		{"", true, "", "claude --continue"},
+		{"abc-123", false, "", "claude --resume 'abc-123'"},
+		{"abc-123", true, "", "claude --resume 'abc-123'"},
+		{"", false, "/s/x.json", "claude --settings '/s/x.json'"},
+		{"abc", false, "/s/x.json", "claude --resume 'abc' --settings '/s/x.json'"},
+	} {
+		if got := claudeCommand(tc.resume, tc.cont, tc.settings); got != tc.want {
+			t.Errorf("claudeCommand(%q,%v,%q) = %q, want %q", tc.resume, tc.cont, tc.settings, got, tc.want)
+		}
+	}
+}
+
+func TestRunAsCommandResume(t *testing.T) {
+	file := "/tmp/s/0123456789abcdef0123456789abcdef"
+	got := runAsCommand("", "bob", "", "claude", "abc-1", false, file, "/tmp/s/settings-v3.json")
+	want := `sudo -iu 'bob' -- env HARNESS_STATUS_FILE='` + file + `' sh -c 'claude --resume '\''abc-1'\'' --settings '\''/tmp/s/settings-v3.json'\''; exec "$SHELL" -l'`
+	if got != want {
+		t.Errorf("resume:\n got  %s\n want %s", got, want)
+	}
+	got = runAsCommand("", "bob", "", "claude", "", true, "", "")
+	want = `sudo -iu 'bob' -- sh -c 'claude --continue; exec "$SHELL" -l'`
+	if got != want {
+		t.Errorf("continue:\n got  %s\n want %s", got, want)
+	}
+	// Resume and continue are ignored for shells.
+	got = runAsCommand("", "bob", "", "shell", "abc", true, "", "")
+	want = `sudo -iu 'bob' -- sh -c 'exec "$SHELL" -l'`
+	if got != want {
+		t.Errorf("shell:\n got  %s\n want %s", got, want)
 	}
 }

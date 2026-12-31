@@ -21,7 +21,7 @@ import (
 )
 
 // testHostsFile keeps tests away from the real hosts file.
-var testHostsFile, testStateFile, testUsageDir string
+var testHostsFile, testStateFile, testUsageDir, testSessionsFile string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "harness-core-test")
@@ -31,6 +31,7 @@ func TestMain(m *testing.M) {
 	testHostsFile = filepath.Join(dir, "hosts.json")
 	testStateFile = filepath.Join(dir, "state.json")
 	testUsageDir = filepath.Join(dir, "usage-history")
+	testSessionsFile = filepath.Join(dir, "sessions.json")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -46,6 +47,9 @@ func env(m map[string]string) func(string) string {
 		}
 		if k == "HARNESS_STATE_FILE" {
 			return testStateFile
+		}
+		if k == "HARNESS_SESSIONS_FILE" {
+			return testSessionsFile
 		}
 		if k == "HARNESS_USAGE_HISTORY_DIR" {
 			return testUsageDir
@@ -179,4 +183,22 @@ func TestServeDispatch(t *testing.T) {
 	if code := run(context.Background(), []string{"user"}, strings.NewReader(""), io.Discard, io.Discard, os.Getenv); code != 2 {
 		t.Errorf("user usage code = %d", code)
 	}
+}
+
+func TestKeeperDisabledOnPrivateSocket(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	get := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	if k := newKeeper(logger, get(map[string]string{"HARNESS_TMUX_SOCKET": "x"}), nil); k != nil {
+		t.Fatal("keeper must be off on a private socket without HARNESS_SESSIONS_FILE")
+	}
+	hm := newHostManager(logger, get(map[string]string{"HARNESS_TMUX_SOCKET": "x", "HARNESS_HOSTS_FILE": filepath.Join(t.TempDir(), "h.json")}))
+	defer hm.Close()
+	path := filepath.Join(t.TempDir(), "s.json")
+	k := newKeeper(logger, get(map[string]string{"HARNESS_TMUX_SOCKET": "x", "HARNESS_SESSIONS_FILE": path}), hm)
+	if k == nil {
+		t.Fatal("keeper should be on with an explicit registry file")
+	}
+	k.Close()
 }

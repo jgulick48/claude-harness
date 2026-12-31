@@ -125,6 +125,16 @@ type Session struct {
 	// Usage is Claude's latest status line reading for this session; set only
 	// while Claude runs there and not for run-as sessions.
 	Usage *Usage `json:"usage,omitempty"`
+	// ClaudeSessionID is the Claude Code session (conversation) id last
+	// reported by the status hook (@claude_session_id, or the third field of a
+	// run-as status file); "" when unknown. Used to resume the conversation
+	// when the session is restored after a reboot.
+	ClaudeSessionID string `json:"claudeSessionId,omitempty"`
+	// StartDir is the directory the session was created in (@harness_dir), as
+	// given to Create ("~/..." or absolute); "" for sessions created before it
+	// was recorded or outside the app. Run-as sessions report the login
+	// user's home as Cwd, so restore uses this for them.
+	StartDir string `json:"startDir,omitempty"`
 }
 
 // Usage is one reading of the JSON Claude Code passes to its status line
@@ -184,6 +194,28 @@ type CreateOptions struct {
 	Name    string // optional display name
 	Command string // CommandShell (default when "") or CommandClaude
 	RunAs   string // optional: switch to this user with sudo -iu inside the session
+	// Color is an optional colour tag (one of Colors) set at creation.
+	Color string
+	// With CommandClaude: ClaudeResume starts "claude --resume <id>" (the id
+	// must match ValidClaudeSessionID, else ErrBadRequest); otherwise
+	// ClaudeContinue starts "claude --continue". Both are ignored for shells.
+	ClaudeResume   string
+	ClaudeContinue bool
+}
+
+// ValidClaudeSessionID reports whether id looks like a Claude Code session id
+// (letters, digits, '-' and '_', 1-128 chars), so it is safe to type into a
+// shell.
+func ValidClaudeSessionID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		if !(r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 // Backend is one host's session provider. All methods are safe for concurrent use.
@@ -356,6 +388,17 @@ type RecentDirs interface {
 	Unpin(host, dir string)
 	// Pinned lists host's pinned directories in pinning order.
 	Pinned(host string) []string
+}
+
+// BootIDReader is an optional Backend capability: identifying the host's
+// current boot, so a reboot can be told apart from sessions that just ended.
+// Callers type-assert for it (the SSH host wrapper forwards it).
+type BootIDReader interface {
+	// BootID returns a string that stays the same until the host reboots:
+	// /proc/sys/kernel/random/boot_id on Linux, "sysctl -n kern.boottime" on
+	// macOS (trimmed). An OS it can't read wraps ErrUnsupported; a dropped
+	// connection wraps ErrUnavailable.
+	BootID(ctx context.Context) (string, error)
 }
 
 // HookInstaller is an optional Backend capability: installing the Claude Code

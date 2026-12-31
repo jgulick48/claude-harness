@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/jgulick48/claude-harness/internal/restore"
 	"github.com/jgulick48/claude-harness/internal/session"
 	"github.com/jgulick48/claude-harness/internal/usagehist"
 	"github.com/jgulick48/claude-harness/internal/version"
@@ -32,6 +33,18 @@ type server struct {
 	hm     session.HostManager
 	recent session.RecentDirs // may be nil
 	usage  UsageHistory       // may be nil
+	restr  Restorer           // may be nil
+}
+
+// Restorer is the session keeper (internal/restore.Keeper implements it): it
+// restores a host's sessions after a reboot and reports what it did.
+type Restorer interface {
+	AutoRestore(host string) bool
+	SetAutoRestore(host string, on bool) error
+	// Forget drops a session (by tmux name) the user ended on purpose.
+	Forget(host, name string)
+	// Subscribe calls fn after each restore. fn must not block.
+	Subscribe(fn func(restore.Report)) (unsubscribe func())
 }
 
 // UsageHistory aggregates and caches the token usage read from a host's
@@ -47,6 +60,11 @@ type Option func(*server)
 // WithUsageHistory enables usage.history; without it the method answers with
 // an empty history.
 func WithUsageHistory(u UsageHistory) Option { return func(s *server) { s.usage = u } }
+
+// WithRestorer enables session restore: sessions.restored events and the
+// hosts.getAutoRestore / hosts.setAutoRestore requests (which answer
+// unavailable without it).
+func WithRestorer(r Restorer) Option { return func(s *server) { s.restr = r } }
 
 // NewServer returns the handler serving /healthz and /ws, guarded by token.
 // hm owns the hosts; the API follows its changes while connections are open.
@@ -219,6 +237,8 @@ type events struct {
 	hostsDue bool
 	sessions map[string][]session.Session
 	order    []string // hosts with pending sessions, first-change order
+	reports  []restore.Report
+	unsubRes func()
 	wake     chan struct{}
 	unsubHM  func()
 	subs     map[string]*hostSub
@@ -237,6 +257,14 @@ func (cn *conn) startEvents() {
 		subs: map[string]*hostSub{}, pumpDone: make(chan struct{}), stopped: make(chan struct{})}
 	cn.ev = ev
 	go cn.pump()
+	if r := cn.s.restr; r != nil {
+		ev.unsubRes = r.Subscribe(func(rep restore.Report) {
+			ev.mu.Lock()
+			ev.reports = append(ev.reports, rep)
+			ev.mu.Unlock()
+			ev.poke()
+		})
+	}
 	ev.unsubHM = cn.s.hm.Subscribe(func(hosts []session.Host) {
 		ev.mu.Lock()
 		ev.hosts, ev.hostsDue = hosts, true
@@ -255,6 +283,9 @@ func (ev *events) poke() {
 func (cn *conn) stopEvents() {
 	ev := cn.ev
 	ev.unsubHM()
+	if ev.unsubRes != nil {
+		ev.unsubRes()
+	}
 	close(ev.stopped)
 	<-ev.pumpDone
 	for _, hs := range ev.subs {
@@ -282,6 +313,8 @@ func (cn *conn) pump() {
 			ev.hostsDue = false
 		}
 		order := ev.order
+		reports := ev.reports
+		ev.reports = nil
 		pending := ev.sessions
 		ev.order, ev.sessions = nil, map[string][]session.Session{}
 		ev.mu.Unlock()
@@ -299,6 +332,11 @@ func (cn *conn) pump() {
 				continue
 			}
 			if cn.sendJSON(sessionsChanged(id, pending[id])) != nil {
+				return
+			}
+		}
+		for _, rep := range reports {
+			if cn.sendJSON(sessionsRestored(rep)) != nil {
 				return
 			}
 		}
@@ -347,6 +385,17 @@ func sessionsChanged(host string, list []session.Session) map[string]any {
 		list = []session.Session{}
 	}
 	return map[string]any{"type": "event", "event": "sessions.changed", "host": host, "sessions": list}
+}
+
+func sessionsRestored(r restore.Report) map[string]any {
+	restored, failed := r.Restored, r.Failed
+	if restored == nil {
+		restored = []restore.RestoredSession{}
+	}
+	if failed == nil {
+		failed = []restore.FailedSession{}
+	}
+	return map[string]any{"type": "event", "event": "sessions.restored", "host": r.Host, "restored": restored, "failed": failed}
 }
 
 // sendJSON writes one text frame. A write failure closes the connection.
@@ -423,6 +472,7 @@ type params struct {
 	Color        string          `json:"color"`
 	Text         string          `json:"text"`
 	AllowWaiting bool            `json:"allowWaiting"`
+	Enabled      json.RawMessage `json:"enabled"`
 }
 
 var methods = map[string]bool{
@@ -433,7 +483,7 @@ var methods = map[string]bool{
 	"hosts.configHosts": true, "remote.completeDir": true, "remote.suggestDirs": true,
 	"remote.pinDir": true, "remote.unpinDir": true, "usage.history": true, "hosts.load": true,
 	"hosts.installHooks": true, "hosts.removeHooks": true,
-	"hosts.check": true,
+	"hosts.check": true, "hosts.getAutoRestore": true, "hosts.setAutoRestore": true,
 }
 
 func (cn *conn) handleText(data []byte) {
@@ -542,6 +592,9 @@ func (cn *conn) call(method string, id int64, p *params) (any, error) {
 	if method == "hosts.check" {
 		return cn.handleCheck(ctx, p) // check.go
 	}
+	if method == "hosts.getAutoRestore" || method == "hosts.setAutoRestore" {
+		return cn.handleAutoRestore(method, p) // autorestore.go
+	}
 	if method == "hosts.load" {
 		return cn.handleHostLoad(ctx, p) // hostload.go
 	}
@@ -609,7 +662,26 @@ func (cn *conn) call(method string, id int64, p *params) (any, error) {
 		if err := need("session", p.Session); err != nil {
 			return nil, err
 		}
-		return nil, b.Kill(ctx, p.Session)
+		// Look up the tmux name first: p.Session may be an id, and the keeper
+		// forgets sessions by name.
+		var tmuxName string
+		if r := cn.s.restr; r != nil {
+			if list, err := b.List(ctx); err == nil {
+				for _, s := range list {
+					if s.ID == p.Session || s.Name == p.Session {
+						tmuxName = s.Name
+						break
+					}
+				}
+			}
+		}
+		if err := b.Kill(ctx, p.Session); err != nil {
+			return nil, err
+		}
+		if tmuxName != "" {
+			cn.s.restr.Forget(p.Host, tmuxName)
+		}
+		return nil, nil
 	case "sessions.rename":
 		if err := need("session", p.Session); err != nil {
 			return nil, err

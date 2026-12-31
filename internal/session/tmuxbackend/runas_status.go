@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jgulick48/claude-harness/internal/claudehooks"
+	"github.com/jgulick48/claude-harness/internal/session"
 	"github.com/jgulick48/claude-harness/internal/tmux"
 )
 
@@ -35,18 +36,21 @@ func newStatusToken() string {
 	return hex.EncodeToString(b)
 }
 
-// parseStatusFile parses "<state> <epoch>"; ok is false for an empty or
-// malformed file.
-func parseStatusFile(s string) (state string, at int64, ok bool) {
+// parseStatusFile parses "<state> <epoch> [<claude session id>]"; ok is false
+// for an empty or malformed file. sid is "" when absent or not a valid id.
+func parseStatusFile(s string) (state string, at int64, sid string, ok bool) {
 	f := strings.Fields(s)
-	if len(f) != 2 {
-		return "", 0, false
+	if len(f) != 2 && len(f) != 3 {
+		return "", 0, "", false
 	}
 	n, err := strconv.ParseInt(f[1], 10, 64)
 	if err != nil || n <= 0 {
-		return "", 0, false
+		return "", 0, "", false
 	}
-	return f[0], n, true
+	if len(f) == 3 && session.ValidClaudeSessionID(f[2]) {
+		sid = f[2]
+	}
+	return f[0], n, sid, true
 }
 
 func statusHookPath(dir string) string {

@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"github.com/jgulick48/claude-harness/internal/api"
+	"github.com/jgulick48/claude-harness/internal/restore"
+	"github.com/jgulick48/claude-harness/internal/session"
 	"github.com/jgulick48/claude-harness/internal/webserve"
 )
 
@@ -21,9 +23,21 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) int {
 			if err != nil {
 				return nil, nil, err
 			}
-			h := api.NewServer(token, logger, hm, newRecentStore(logger, os.Getenv),
-				api.WithUsageHistory(newUsageHistory(logger, os.Getenv)))
-			return h, hm, nil
+			k := newKeeper(logger, os.Getenv, hm)
+			h := api.NewServer(token, logger, hm, newRecentStore(logger, os.Getenv), apiOptions(logger, os.Getenv, k)...)
+			return h, keeperHM{hm, k}, nil
 		},
 	})
+}
+
+// keeperHM closes the keeper before the host manager. It stays a
+// session.HostManager, which webserve looks for to watch hosts.
+type keeperHM struct {
+	session.HostManager
+	k *restore.Keeper
+}
+
+func (c keeperHM) Close() error {
+	closeKeeper(c.k)
+	return c.HostManager.Close()
 }

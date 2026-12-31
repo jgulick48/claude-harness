@@ -157,6 +157,40 @@ func TestScriptBehaviour(t *testing.T) {
 		}
 	})
 
+	t.Run("session id", func(t *testing.T) {
+		sidOpt := func() string {
+			out, err := tm("show-options", "-t", "t", "-v", "@claude_session_id")
+			if err != nil {
+				return ""
+			}
+			return out
+		}
+		tm("set-option", "-u", "-t", "t", "@claude_session_id")
+		ev2 := func(name, sid string) string {
+			return `{"session_id":"` + sid + `","hook_event_name":"` + name + `"}`
+		}
+		runHook(t, ev2("SessionStart", "abc-123"))
+		if got := sidOpt(); got != "abc-123" {
+			t.Fatalf("SessionStart: %q", got)
+		}
+		runHook(t, ev2("UserPromptSubmit", "def-456"))
+		if got := sidOpt(); got != "def-456" {
+			t.Fatalf("UserPromptSubmit: %q", got)
+		}
+		runHook(t, ev2("PreToolUse", "zzz"))
+		if got := sidOpt(); got != "def-456" {
+			t.Fatalf("PreToolUse must not change it: %q", got)
+		}
+		runHook(t, `{"hook_event_name":"UserPromptSubmit"}`)
+		if got := sidOpt(); got != "def-456" {
+			t.Fatalf("empty id must not clear it: %q", got)
+		}
+		runHook(t, ev2("SessionEnd", "def-456"))
+		if got := sidOpt(); got != "" {
+			t.Fatalf("SessionEnd: %q", got)
+		}
+	})
+
 	t.Run("outside tmux", func(t *testing.T) {
 		tm("set-option", "-t", "t", "@claude_status", "working")
 		cmd := exec.Command("sh", scriptPath)
@@ -174,6 +208,39 @@ func TestScriptBehaviour(t *testing.T) {
 			t.Errorf("status changed to %q", got)
 		}
 	})
+}
+
+func TestScriptFileModeSessionID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	work := t.TempDir()
+	scriptPath := filepath.Join(work, "status.sh")
+	if err := os.WriteFile(scriptPath, Script(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(work, "st")
+	for json, want := range map[string]int{
+		`{"session_id":"abc-123","hook_event_name":"Stop"}`: 3,
+		`{"hook_event_name":"Stop"}`:                        2,
+		`{"session_id":"","hook_event_name":"Stop"}`:        2,
+	} {
+		os.Remove(file)
+		cmd := exec.Command("sh", scriptPath)
+		cmd.Env = cleanEnv(work, "HARNESS_STATUS_FILE="+file)
+		cmd.Stdin = strings.NewReader(json)
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("%s: %v %q", json, err, out)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := strings.Fields(string(data))
+		if len(f) != want || f[0] != "idle" || (want == 3 && f[2] != "abc-123") {
+			t.Errorf("%s: file = %q", json, data)
+		}
+	}
 }
 
 func TestScriptFileMode(t *testing.T) {
