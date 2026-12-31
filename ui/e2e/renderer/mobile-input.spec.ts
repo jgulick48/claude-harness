@@ -71,10 +71,11 @@ test('compose bar: text + Send, key row, toggle', async ({ page }) => {
   await input.fill('sleep 300')
   await page.getByTestId('compose-send').tap()
   // The prompt returns; macOS bash may not echo ^C. A tap can land before the
-  // delayed Enter has started the command, so tap again until it does.
+  // delayed Enter has started the command, so tap again until it does - which
+  // can leave several ^C echoes after the command ("sleep 300^C^C$").
   await expect(async () => {
     await page.getByRole('button', { name: 'Ctrl+C (interrupt)' }).tap()
-    await expect(page.locator('.xterm-rows')).toContainText(/sleep 300\s*(\^C)?\s*\$/, { timeout: 2000 })
+    await expect(page.locator('.xterm-rows')).toContainText(/sleep 300(\s*\^C)*\s*\$/, { timeout: 2000 })
   }).toPass({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Up', exact: true }).tap()
   await expect(page.locator('.xterm-rows')).toContainText('$ sleep 300')
