@@ -21,6 +21,16 @@ catches the Linux failures beforehand.
   back to the same place locally.
 - Only one run at a time per host directory (`flock`).
 
+With `CHECK_SOURCE=git`, nothing is copied from your machine. The host clones
+the repo from GitHub over https once, then fetches the current branch and
+checks out your `HEAD` commit, so push first; the script refuses an unpushed
+commit and warns that uncommitted changes aren't tested. Files not in the
+commit are removed (`git clean`), except `ui/node_modules`. Failed e2e results
+are still copied back.
+
+`make check-mac` runs the check on the macOS build host (`mac-build-01`, or
+`CHECK_HOST`) this way.
+
 ## tmux safety
 
 The tests start their own tmux servers on private sockets (`-L`). As a guard,
@@ -61,3 +71,25 @@ The local side needs `rsync` and an SSH config entry for the host.
 user's `~/.local`. A full `make check-remote` takes about 70s there, against
 about 3.5 minutes for `make check` on a 4-core machine. The browser e2e suites
 take most of that time: 50s there and 150s on the 4-core machine.
+
+## Setting up a build host (macOS)
+
+The user needs Xcode or its command line tools (for `cc`), Homebrew, Go and
+Node:
+
+1. Go and Node in `~/.local`, as for Ubuntu above, using the `darwin-arm64`
+   (or `darwin-amd64`) tarballs.
+2. `brew install tmux flock`.
+3. Non-interactive SSH sessions don't read `~/.zprofile`, so put the tools on
+   `PATH` in `~/.zshenv`:
+
+   ```sh
+   export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+   ```
+
+4. After the first run, Chromium for Playwright:
+   `cd ~/claude-harness-check/ui && npx playwright install chromium`.
+   No Xvfb is needed; the Electron suite runs directly.
+
+`mac-build-01` (Mac mini, arm64, 12 cores) is set up this way and takes about
+90s for a full run.
