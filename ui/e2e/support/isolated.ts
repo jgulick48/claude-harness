@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { startCore, type RunningCore } from '../../src/main/core'
@@ -229,7 +229,11 @@ export interface Isolation {
 
 /** Prepares the fixture HOME, files, private tmux socket and (optionally) sshtestd, without starting a core. */
 export async function prepareIsolation(opts: IsolatedOpts = {}): Promise<Isolation> {
-  const dir = mkdtempSync(join(tmpdir(), 'harness-e2e-'))
+  // realpath: macOS's tmpdir is under the /var -> /private/var symlink and tmux
+  // reports resolved cwds, so an unresolved HOME isn't a prefix of them; the
+  // sidebar then shows full random paths instead of ~/..., which the filter
+  // tests' fuzzy queries can accidentally match.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'harness-e2e-')))
   const home = join(dir, 'home')
   mkdirSync(home, { recursive: true })
   writeShortPrompt(home)

@@ -68,8 +68,10 @@ test('Ctrl+K focuses the filter, typing filters, Enter attaches, Esc clears', as
   await expect(filter(page)).toHaveValue('')
   await expect(rows(page)).toHaveCount(3)
 
-  // No match shows a message and hides the host.
-  await page.keyboard.type('zzzz')
+  // No match shows a message and hides the host. The query must not be a fuzzy
+  // subsequence of any path: macOS temp dirs (/private/var/folders/…/T/
+  // harness-e2e-XXXXXX) are random alphanumerics, so letters like 'zzzz' can match.
+  await page.keyboard.type('%%%%')
   await expect(page.getByText('No matches')).toBeVisible()
   await expect(page.getByTestId('host-group')).toHaveCount(0)
   await page.keyboard.press('Escape')
