@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 
 	"github.com/jgulick48/claude-harness/internal/api"
 	"github.com/jgulick48/claude-harness/internal/hosts"
 	"github.com/jgulick48/claude-harness/internal/recent"
+	"github.com/jgulick48/claude-harness/internal/restore"
 	"github.com/jgulick48/claude-harness/internal/session"
 	"github.com/jgulick48/claude-harness/internal/session/tmuxbackend"
 	"github.com/jgulick48/claude-harness/internal/sshconn"
@@ -30,6 +33,8 @@ import (
 //	                     /tmp/claude-harness-status-<uid>); tests point it at a temp dir
 //	HARNESS_HOSTS_FILE   saved SSH hosts (default <user config dir>/claude-harness/hosts.json)
 //	HARNESS_STATE_FILE   recent directories per host (default <user config dir>/claude-harness/state.json)
+//	HARNESS_SESSIONS_FILE  managed sessions to restore after a host reboot (default <user config dir>/claude-harness/sessions.json);
+//	                     session restore is off when HARNESS_TMUX_SOCKET is set without this
 //	HARNESS_USAGE_HISTORY_DIR  cached usage history per host (default <user config dir>/claude-harness/usage-history)
 //	HARNESS_SSH_CONFIG   ssh config file (default ~/.ssh/config)
 //	HARNESS_KNOWN_HOSTS  known_hosts file (default ~/.ssh/known_hosts)
@@ -134,4 +139,51 @@ func newUsageHistory(logger *slog.Logger, getenv func(string) string) api.UsageH
 		return nil
 	}
 	return st
+}
+
+// newKeeper starts the session keeper that restores sessions after a host
+// reboot (HARNESS_SESSIONS_FILE, or the default path). It returns nil, and
+// restore is off, when the registry can't be opened or when the core runs on a
+// private tmux socket (HARNESS_TMUX_SOCKET) without its own registry file, so a
+// dev or test core never touches the user's real registry or recreates
+// sessions. The caller closes a non-nil keeper before the host manager.
+func newKeeper(logger *slog.Logger, getenv func(string) string, hm session.HostManager) *restore.Keeper {
+	path := getenv("HARNESS_SESSIONS_FILE")
+	if path == "" {
+		if getenv("HARNESS_TMUX_SOCKET") != "" {
+			logger.Info("session restore is off: HARNESS_TMUX_SOCKET is set without HARNESS_SESSIONS_FILE")
+			return nil
+		}
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			logger.Error("session restore unavailable", "err", err)
+			return nil
+		}
+		path = filepath.Join(dir, "claude-harness", "sessions.json")
+	}
+	k, err := restore.New(restore.Options{Path: path, HM: hm, Logger: logger.With("component", "restore")})
+	if err != nil {
+		logger.Error("session restore unavailable", "err", err)
+		return nil
+	}
+	k.Start()
+	return k
+}
+
+// apiOptions returns the API options shared by both modes: usage history and,
+// when there is a keeper, session restore.
+func apiOptions(logger *slog.Logger, getenv func(string) string, k *restore.Keeper) []api.Option {
+	opts := []api.Option{api.WithUsageHistory(newUsageHistory(logger, getenv))}
+	if k != nil {
+		opts = append(opts, api.WithRestorer(k))
+	}
+	return opts
+}
+
+// closeKeeper flushes and stops k (nil is fine). It runs before the host
+// manager closes so the keeper's last writes see live backends.
+func closeKeeper(k *restore.Keeper) {
+	if k != nil {
+		_ = k.Close()
+	}
 }

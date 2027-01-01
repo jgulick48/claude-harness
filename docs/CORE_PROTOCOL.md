@@ -127,6 +127,13 @@ Session: {"id":"$3","name":"h-api-1","harnessName":"","managed":true,"cwd":"/hom
          see §5.2
          usage: Claude's latest usage reading (§5.4); present only while Claude runs
          in a non-run-as session and a reading exists
+         claudeSessionId: Claude Code's conversation id (@claude_session_id, or the
+         third field of a run-as status file), reported only while claudeStatus is
+         not ""; omitted when unknown. Used to resume the conversation after a reboot.
+         startDir: the directory the session was created in (@harness_dir), exactly as
+         given to sessions.create ("~/src/app" stays "~/src/app"); omitted for sessions
+         created before it was recorded or outside the app. Run-as sessions report the
+         login user's home as cwd, so this is their only record of the directory.
          color: the session's colour tag (@harness_color), one of "red", "orange",
          "yellow", "green", "blue", "purple"; omitted when not set
 ```
@@ -198,7 +205,9 @@ started outside the app, so the UI tags it `external`.
 `claudeStatus` comes from Claude Code hooks that the app installs, with the
 user's confirmation, on each host. A hook writes the tmux **session options**
 `@claude_status` and `@claude_status_at` (unix seconds) for the session its pane
-belongs to. Core reads those options with the session list, so a change shows
+belongs to. On `SessionStart` and `UserPromptSubmit` (v3 hook) it also sets
+`@claude_session_id` to the hook's `session_id`; `SessionEnd` unsets all three.
+Core reads those options with the session list, so a change shows
 up within one poll (≤ 2 s) in `sessions.changed`.
 
 | `claudeStatus` | Meaning | Set by |
@@ -227,9 +236,10 @@ have the hooks installed. Instead:
   tmux session option `@harness_status_file`. Core types
   `sudo -iu <user> -- env HARNESS_STATUS_FILE=<file> sh -c '…claude --settings <dir>/settings-v<N>.json…'`.
   Claude merges `--settings` with the user's own settings.
-- With `HARNESS_STATUS_FILE` set, the v2 hook script writes `<state> <unix
-  seconds>` to that file (atomically; `SessionEnd` empties it) instead of
-  touching tmux.
+- With `HARNESS_STATUS_FILE` set, the v3 hook script writes `<state> <unix
+  seconds> [<claude session id>]` to that file (atomically; `SessionEnd`
+  empties it) instead of touching tmux. The third field is omitted when the hook
+  JSON has no `session_id`; two-field files from older hooks stay valid.
 - Core reads the status files of all run-as sessions in one command per
   `sessions.list` poll and uses the file's state and time in place of the tmux
   options. A reported state wins over the active-pane check (the pane's command
@@ -248,7 +258,7 @@ have the hooks installed. Instead:
 
 So status works for `command: "claude"` run-as sessions. A run-as `shell`
 session also has `HARNESS_STATUS_FILE` set, so it reports status only if Claude
-is started there with our (v2) hooks configured.
+is started there with our (v3) hooks configured.
 
 ### 5.3 Host setup check
 
@@ -406,6 +416,41 @@ A host without filesystem browsing gives `[]` / `{"recent":[…],"repos":[]}`.
 A successful `sessions.create` records its `dir` (as given; `""` is recorded as
 `~`) in that host's recent list, unless `dir` is pinned, in which case the
 lists do not change. Removing a host forgets both its recent and pinned lists.
+
+### 5.6 Session restore
+
+After a host reboots, core recreates the managed sessions (`managed: true`) that were running there.
+It keeps a registry of each host's managed sessions in `<user config dir>/claude-harness/sessions.json`
+(mode 0600; override with `HARNESS_SESSIONS_FILE`; serve mode keeps it with its other state). When a
+host connects, core compares the host's boot id (`/proc/sys/kernel/random/boot_id`, or
+`sysctl kern.boottime` on macOS) with the one stored. If it changed, every registry entry whose tmux
+session is gone is recreated in `created` order: same directory (`runAs` sessions use their start
+directory), display name, colour and `runAs`; a Claude session restarts with `claude --resume <id>`
+using the last Claude session id the hooks reported, else `claude --continue`; anything else gets a
+shell. Sessions that are already there (for example brought back by tmux-resurrect) are left alone.
+Hosts whose boot id can't be read are tracked but never restored. A session that vanishes while its
+host stays connected for about a minute is forgotten; `sessions.kill` forgets it at once. With
+`HARNESS_TMUX_SOCKET` set and no `HARNESS_SESSIONS_FILE`, restore is off.
+
+| Method | Params | Result |
+|---|---|---|
+| `hosts.getAutoRestore` | `host` | `{"enabled":true}` |
+| `hosts.setAutoRestore` | `host`, `enabled` (boolean) | `{}` |
+
+Restore is on by default per host. A missing `host` or non-boolean `enabled` is `bad_request`, an unknown
+host `not_found`, and a core without session restore `unavailable`.
+
+After a restore that recreated or failed to recreate anything, core pushes to every connection:
+
+```json
+{"type":"event","event":"sessions.restored","host":"devbox",
+ "restored":[{"name":"h-api-1","label":"api"}],
+ "failed":[{"label":"web","error":"directory not found: /srv/web"}]}
+```
+
+`name` is the new tmux session name; `label` is the display name, else the directory's base name. The
+event follows the `sessions.changed` events for the new sessions' creation. It is sent once; a UI that
+isn't connected at that moment doesn't see it. Additive: no protocol version change.
 
 ## 6. Terminals
 

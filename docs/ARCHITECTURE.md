@@ -152,12 +152,18 @@ shown as **external**. They can be attached exactly like app-created sessions.
 tmux new-session -d -s <id> -c <dir> [<command>]
 tmux set-option -t <id> @harness_name '<user name or empty>'
 tmux set-option -t <id> @harness_managed 1
+tmux set-option -t <id> @harness_dir '<dir as given, if any>'
+tmux set-option -t <id> @harness_color '<colour, if any>'
 ```
 
 - `<id>` is unique. It's the user's name, sanitized, if one was given;
   otherwise it's generated (e.g. `h-<dir-basename>-<n>`). tmux session names
   must be unique and cannot contain `.` or `:`.
-- `<command>` is empty (login shell) or `claude`.
+- `<command>` is empty (login shell) or `claude`. The command typed for
+  `claude` is `claude --resume <id>` (a validated Claude session id),
+  `claude --continue` or plain `claude`; the same applies inside the run-as
+  line. `@harness_dir` keeps the original `dir` string (e.g. `~/src/app`) so a
+  session can be restored after a reboot, including run-as ones.
 - Run-as variant: with `runAs`, tmux still runs as the login user and the
   session starts in the login user's home (the directory is not checked, since
   it belongs to the target user). After the shell is ready the core sets
@@ -167,7 +173,7 @@ tmux set-option -t <id> @harness_managed 1
   tmux options there (Claude can't reach the login user's tmux), so the core
   keeps a `1733` status directory (`/tmp/claude-harness-status-<uid>`) holding
   the hook script, a hooks-only settings file and one status file per run-as
-  session (`@harness_status_file`). The v2 hook writes `<state> <epoch>` to
+  session (`@harness_status_file`). The v3 hook writes `<state> <epoch> [<claude session id>]` to
   `$HARNESS_STATUS_FILE`; `List` reads all such files in one exec and, every
   10 minutes, sweeps hour-old files no live session references. See
   CORE_PROTOCOL.md §5.2.
@@ -318,10 +324,13 @@ response**, or **idle** in each session, without scraping the screen.
   - picks a state from the event name and, for `Notification`, from
     `notification_type`. The mapping is in docs/CORE_PROTOCOL.md §5.2;
   - runs `tmux set-option -q -t "$TMUX_PANE" @claude_status <state>` and sets
-    `@claude_status_at`, or unsets both on `SessionEnd`.
+    `@claude_status_at`, or unsets both on `SessionEnd`. On `SessionStart` and
+    `UserPromptSubmit` it also records Claude's `session_id` in
+    `@claude_session_id` (unset on `SessionEnd`), which `List` reports as
+    `claudeSessionId` while Claude runs.
 
   If `$HARNESS_STATUS_FILE` is set (run-as sessions, §4.2) it writes
-  `<state> <epoch>` to that file instead, and `SessionEnd` empties it.
+  `<state> <epoch> [<session id>]` to that file instead, and `SessionEnd` empties it.
 
   It does nothing outside tmux without that variable (no `$TMUX`/`$TMUX_PANE`), **always exits 0, and
   never writes to stdout**. Claude Code injects hook stdout into context on some

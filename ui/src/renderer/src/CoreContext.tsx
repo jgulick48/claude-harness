@@ -11,6 +11,7 @@ import {
 } from './claudeStatus'
 import { loadFlag, NOTIFICATIONS_KEY } from './prefs'
 import { displayPath, sessionLabel, shouldRetryOnResume, type Host, type Session } from './sessions'
+import { restoreToastText, type RestoredEvent } from './restoreToast'
 import { visibleRefs } from './layout'
 import { loadLayout, saveLayout } from './layoutStorage'
 import { initialStateWith, reducer, type Action, type AppState } from './store'
@@ -136,6 +137,12 @@ export function CoreProvider({ children }: { children: React.ReactNode }): React
           const ids = new Set(hosts.map((h) => h.id))
           for (const id of [...prevSessions.keys()]) if (!ids.has(id)) prevSessions.delete(id)
           dispatch({ type: 'hosts', hosts })
+        })
+        conn.onEvent('sessions.restored', (ev) => {
+          const id = String(ev.host)
+          const name = stateRef.current.hosts.find((h) => h.id === id)?.name ?? id
+          const text = restoreToastText(ev as RestoredEvent, name)
+          if (text) dispatch({ type: 'notice', text })
         })
         setClient(conn)
       } finally {

@@ -42,7 +42,7 @@ func TestSweepStatusFiles(t *testing.T) {
 	live := writeAged(t, dir, c, old) // referenced: kept however old
 	liveTmp := writeAged(t, dir, c+".9", old)
 	young := writeAged(t, dir, d, fresh) // in its grace period
-	hook := writeAged(t, dir, "hook-v2.sh", old)
+	hook := writeAged(t, dir, "hook-v3.sh", old)
 	other := writeAged(t, dir, "notes.txt", old)
 	// No lowercase twin among the files above: macOS filesystems ignore case.
 	upper := writeAged(t, dir, "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", old)

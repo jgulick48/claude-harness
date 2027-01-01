@@ -263,7 +263,7 @@ var listFormat = strings.Join([]string{
 	"#{session_id}", "#{session_name}", "#{@harness_name}", "#{@harness_managed}",
 	"#{pane_current_path}", "#{session_windows}", "#{session_attached}", "#{session_created}",
 	"#{@claude_status}", "#{@claude_status_at}", "#{pane_current_command}", "#{@harness_run_as}",
-	"#{@harness_status_file}", "#{@harness_color}",
+	"#{@harness_status_file}", "#{@harness_color}", "#{@claude_session_id}", "#{@harness_dir}",
 }, fieldSep)
 
 // shellCommands are pane commands that mean "no Claude here".
@@ -336,6 +336,12 @@ func (b *Backend) List(ctx context.Context) ([]session.Session, error) {
 		if len(f) >= 14 && session.ValidColor(f[13]) {
 			sess.Color = f[13]
 		}
+		if len(f) >= 15 && sess.ClaudeStatus != "" && session.ValidClaudeSessionID(f[14]) {
+			sess.ClaudeSessionID = f[14]
+		}
+		if len(f) >= 16 {
+			sess.StartDir = f[15]
+		}
 		list = append(list, sess)
 		statusFiles = append(statusFiles, sf)
 		panes = append(panes, "")
@@ -384,7 +390,7 @@ func (b *Backend) applyFileStatus(ctx context.Context, list []session.Session, f
 	reported := map[string]int{} // session id -> index, for sessions with a state
 	for _, i := range live {
 		if content, ok := got[files[i]]; ok {
-			if state, _, _ := parseStatusFile(content); isReportedState(state) {
+			if state, _, _, _ := parseStatusFile(content); isReportedState(state) {
 				reported[list[i].ID] = i
 			}
 		}
@@ -395,7 +401,7 @@ func (b *Backend) applyFileStatus(ctx context.Context, list []session.Session, f
 		if !ok {
 			continue
 		}
-		state, at, _ := parseStatusFile(content)
+		state, at, sid, _ := parseStatusFile(content)
 		if dead[list[i].ID] {
 			// Claude was killed without its SessionEnd hook: the file is stale.
 			state = ""
@@ -406,8 +412,10 @@ func (b *Backend) applyFileStatus(ctx context.Context, list []session.Session, f
 		switch state {
 		case session.ClaudeWorking, session.ClaudeWaiting, session.ClaudeIdle:
 			list[i].ClaudeStatus, list[i].ClaudeStatusAt = state, at
+			list[i].ClaudeSessionID = sid
 		default:
 			list[i].ClaudeStatus, list[i].ClaudeStatusAt = deriveClaudeStatus("", panes[i]), 0
+			list[i].ClaudeSessionID = ""
 		}
 	}
 }
@@ -486,6 +494,12 @@ func (b *Backend) Create(ctx context.Context, opts session.CreateOptions) (sessi
 	default:
 		return session.Session{}, fmt.Errorf("%w: unknown command: %s", session.ErrBadRequest, opts.Command)
 	}
+	if opts.Color != "" && !session.ValidColor(opts.Color) {
+		return session.Session{}, fmt.Errorf("%w: invalid color: %s", session.ErrBadRequest, opts.Color)
+	}
+	if opts.Command == session.CommandClaude && opts.ClaudeResume != "" && !session.ValidClaudeSessionID(opts.ClaudeResume) {
+		return session.Session{}, fmt.Errorf("%w: invalid Claude session id", session.ErrBadRequest)
+	}
 	if opts.RunAs != "" && !userNameRe.MatchString(opts.RunAs) {
 		return session.Session{}, fmt.Errorf("%w: invalid user name: %s", session.ErrBadRequest, opts.RunAs)
 	}
@@ -553,6 +567,12 @@ func (b *Backend) Create(ctx context.Context, opts session.CreateOptions) (sessi
 	if opts.Name != "" {
 		steps = append(steps, []string{"set-option", "-t", id, "@harness_name", opts.Name})
 	}
+	if opts.Color != "" {
+		steps = append(steps, []string{"set-option", "-t", id, "@harness_color", opts.Color})
+	}
+	if opts.Dir != "" {
+		steps = append(steps, []string{"set-option", "-t", id, "@harness_dir", opts.Dir})
+	}
 	for _, args := range steps {
 		if _, err := b.run.Output(ctx, args...); err != nil {
 			return fail(err)
@@ -563,7 +583,7 @@ func (b *Backend) Create(ctx context.Context, opts session.CreateOptions) (sessi
 	// tmux may report the server's cwd instead of the pane's.
 	b.waitShellReady(ctx, id)
 	if opts.RunAs != "" {
-		line := runAsCommand(b.sudo, opts.RunAs, opts.Dir, opts.Command, statusFile, settingsFile)
+		line := runAsCommand(b.sudo, opts.RunAs, opts.Dir, opts.Command, opts.ClaudeResume, opts.ClaudeContinue, statusFile, settingsFile)
 		if _, err := b.run.Output(ctx, "send-keys", "-t", id, "-l", line); err != nil {
 			return fail(err)
 		}
@@ -572,7 +592,7 @@ func (b *Backend) Create(ctx context.Context, opts session.CreateOptions) (sessi
 		}
 	} else if opts.Command == session.CommandClaude {
 		// Typed into the shell rather than exec'd, so exiting Claude leaves a shell.
-		if _, err := b.run.Output(ctx, "send-keys", "-t", id, "-l", "claude"); err != nil {
+		if _, err := b.run.Output(ctx, "send-keys", "-t", id, "-l", claudeCommand(opts.ClaudeResume, opts.ClaudeContinue, "")); err != nil {
 			return fail(err)
 		}
 		if _, err := b.run.Output(ctx, "send-keys", "-t", id, "Enter"); err != nil {
@@ -603,7 +623,7 @@ var userNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]{0,31}$`)
 // runs under env HARNESS_STATUS_FILE=<file> so the hook script can report
 // status, and claude is started with --settings <settingsPath>; both "" gives
 // the plain line.
-func runAsCommand(sudo, user, dir, command, statusFile, settingsPath string) string {
+func runAsCommand(sudo, user, dir, command, resume string, cont bool, statusFile, settingsPath string) string {
 	inner := ""
 	notFound := func(d string) string {
 		return tmux.ShellQuote("harness: directory not found: " + d)
@@ -616,11 +636,11 @@ func runAsCommand(sudo, user, dir, command, statusFile, settingsPath string) str
 		inner += "cd " + tmux.ShellQuote(dir) + " || echo " + notFound(dir) + " >&2; "
 	}
 	if command == session.CommandClaude {
-		inner += "claude"
+		settings := ""
 		if statusFile != "" && settingsPath != "" {
-			inner += " --settings " + tmux.ShellQuote(settingsPath)
+			settings = settingsPath
 		}
-		inner += "; "
+		inner += claudeCommand(resume, cont, settings) + "; "
 	}
 	inner += `exec "$SHELL" -l`
 	bin := "sudo"
@@ -632,6 +652,23 @@ func runAsCommand(sudo, user, dir, command, statusFile, settingsPath string) str
 		env = " env HARNESS_STATUS_FILE=" + tmux.ShellQuote(statusFile)
 	}
 	return bin + " -iu " + tmux.ShellQuote(user) + " --" + env + " sh -c " + tmux.ShellQuote(inner)
+}
+
+// claudeCommand builds the claude command line: "claude --resume <id>" when
+// resume is set, else "claude --continue" when cont, else "claude", followed
+// by "--settings <settingsPath>" when that is non-empty.
+func claudeCommand(resume string, cont bool, settingsPath string) string {
+	c := "claude"
+	switch {
+	case resume != "":
+		c += " --resume " + tmux.ShellQuote(resume)
+	case cont:
+		c += " --continue"
+	}
+	if settingsPath != "" {
+		c += " --settings " + tmux.ShellQuote(settingsPath)
+	}
+	return c
 }
 
 // shellReadyTimeout bounds waitShellReady; a shell with an empty prompt just

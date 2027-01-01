@@ -146,6 +146,9 @@ export interface Session {
   usage?: SessionUsage
   /** Colour tag chosen by the user; absent when untagged. */
   color?: SessionColor
+  /** Claude conversation id and start directory, used by the core to restore after a reboot. */
+  claudeSessionId?: string
+  startDir?: string
 }
 
 /** One rate-limit window; `resetsAt` is unix seconds. */

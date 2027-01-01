@@ -698,7 +698,7 @@ exec ` + realClaudeStub(t) + ` 30
 	if fi.Mode().Perm() != 0o733 || fi.Mode()&os.ModeSticky == 0 {
 		t.Errorf("status dir mode = %v", fi.Mode())
 	}
-	for _, n := range []string{"hook-v2.sh", "settings-v2.json"} {
+	for _, n := range []string{"hook-v3.sh", "settings-v3.json"} {
 		if _, err := os.Stat(filepath.Join(statusDir, n)); err != nil {
 			t.Error(err)
 		}

@@ -83,7 +83,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	addr := ln.Addr().(*net.TCPAddr)
 
 	hm := newHostManager(logger, getenv)
-	srv := &http.Server{Handler: api.NewServer(token, logger, hm, newRecentStore(logger, getenv), api.WithUsageHistory(newUsageHistory(logger, getenv))), ReadHeaderTimeout: 10 * time.Second}
+	keeper := newKeeper(logger, getenv, hm)
+	srv := &http.Server{Handler: api.NewServer(token, logger, hm, newRecentStore(logger, getenv), apiOptions(logger, getenv, keeper)...), ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
@@ -111,6 +112,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		logger.Info("shutting down", "reason", "stdin closed")
 	case err := <-serveErr:
 		logger.Error("server failed", "err", err)
+		closeKeeper(keeper)
 		_ = hm.Close()
 		return 1
 	}
@@ -122,6 +124,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		logger.Warn("graceful shutdown incomplete", "err", err)
 		_ = srv.Close()
 	}
+	closeKeeper(keeper)
 	if err := hm.Close(); err != nil {
 		logger.Warn("host manager close failed", "err", err)
 	}
