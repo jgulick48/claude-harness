@@ -65,6 +65,7 @@ type Backend struct {
 	usage  usageCache  // Claude usage readings (usage.go)
 	branch branchCache // git branch per directory (branch.go)
 	load   loadCache   // previous CPU sample (load.go)
+	warned warnOnce    // unparseable lines already logged (fields.go)
 
 	hostMu    sync.Mutex
 	hostCache session.Host
@@ -306,9 +307,11 @@ func (b *Backend) List(ctx context.Context) ([]session.Session, error) {
 		if line == "" {
 			continue
 		}
-		f := strings.Split(line, fieldSep)
+		f := splitFields(line)
 		if len(f) < 8 {
-			b.log.Warn("tmux: unparseable list-sessions line", "line", line)
+			if b.warned.first(line) {
+				b.log.Warn("tmux: unparseable list-sessions line", "line", line)
+			}
 			continue
 		}
 		wins, _ := strconv.Atoi(f[5])
@@ -443,8 +446,12 @@ func (b *Backend) deadSessions(ctx context.Context, reported map[string]int, pro
 	var roots []int
 	bySession := map[string][]int{}
 	for _, line := range strings.Split(string(out), "\n") {
-		sid, pid, ok := strings.Cut(line, fieldSep)
-		if _, want := reported[sid]; !ok || !want {
+		f := splitFields(line)
+		if len(f) != 2 {
+			continue
+		}
+		sid, pid := f[0], f[1]
+		if _, want := reported[sid]; !want {
 			continue
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(pid))
