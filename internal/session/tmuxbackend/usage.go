@@ -47,7 +47,7 @@ const usagePanesFormat = "#{pid}" + fieldSep + "#{session_id}" + fieldSep + "#{p
 func parseUsagePanes(out string) []usagePane {
 	var panes []usagePane
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.Split(strings.TrimSpace(line), fieldSep)
+		f := splitFields(strings.TrimSpace(line))
 		if len(f) != 5 || !strings.HasPrefix(f[2], "%") {
 			continue
 		}
